@@ -136,3 +136,4 @@ docker-compose.override.yml
 # Monitoring and analytics
 newrelic.ini
 .sentry-release
+.vercel

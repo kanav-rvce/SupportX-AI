@@ -227,7 +227,7 @@ def get_simple_response(message):
 # Routes
 @app.route('/')
 def index():
-    return render_template('ecommerce_vercel.html')
+    return render_template('ecommerce_vercel_embedded.html')
 
 @app.route('/health')
 def health_check():
