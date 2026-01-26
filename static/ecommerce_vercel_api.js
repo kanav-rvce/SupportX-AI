@@ -158,6 +158,31 @@ class SimpleChatWidget {
 
     if ('speechSynthesis' in window) {
       this.synthesis = window.speechSynthesis;
+      this.selectedVoice = null;
+      
+      // Wait for voices to load
+      const loadVoices = () => {
+        const voices = this.synthesis.getVoices();
+        console.log("🎤 Available voices:", voices.length);
+        
+        // Find the best female voice
+        this.selectedVoice = this.selectBestFemaleVoice(voices);
+        
+        if (this.selectedVoice) {
+          console.log("✅ Selected voice:", this.selectedVoice.name, "-", this.selectedVoice.lang);
+        } else {
+          console.log("⚠️ No specific female voice found, using default");
+        }
+      };
+
+      // Load voices immediately if available
+      if (this.synthesis.getVoices().length > 0) {
+        loadVoices();
+      } else {
+        // Wait for voices to load
+        this.synthesis.addEventListener('voiceschanged', loadVoices);
+      }
+      
       console.log("✅ Text-to-speech initialized");
       
       // Update TTS button state
@@ -166,6 +191,69 @@ class SimpleChatWidget {
       console.log("⚠️ Text-to-speech not supported");
       this.ttsEnabled = false;
     }
+  }
+
+  selectBestFemaleVoice(voices) {
+    console.log("🎭 Selecting best female voice from", voices.length, "available voices");
+    
+    // Priority list of preferred female voices (calm, pleasant)
+    const preferredVoices = [
+      // English voices - prioritized by quality and calmness
+      'Samantha',           // macOS - very natural, calm female voice
+      'Karen',              // macOS - pleasant Australian female voice  
+      'Veena',              // macOS - calm Indian English female voice
+      'Fiona',              // macOS - Scottish female voice
+      'Moira',              // macOS - Irish female voice
+      'Tessa',              // macOS - South African female voice
+      'Microsoft Zira',     // Windows - calm female voice
+      'Microsoft Hazel',    // Windows - UK female voice
+      'Google UK English Female', // Chrome - UK female voice
+      'Google US English Female', // Chrome - US female voice
+      'Microsoft Aria',     // Windows - newer female voice
+      'Microsoft Jenny',    // Windows - conversational female voice
+      'Alex',               // Fallback - though male, very natural
+    ];
+
+    // First, try to find exact matches from preferred list
+    for (const preferredName of preferredVoices) {
+      const voice = voices.find(v => 
+        v.name.includes(preferredName) && 
+        (v.lang.startsWith('en-') || v.lang === 'en')
+      );
+      if (voice) {
+        console.log("🎯 Found preferred voice:", voice.name);
+        return voice;
+      }
+    }
+
+    // If no preferred voice found, look for any female voice
+    const femaleKeywords = ['female', 'woman', 'girl', 'samantha', 'karen', 'zira', 'hazel', 'aria', 'jenny', 'susan', 'allison', 'ava', 'serena', 'zoey', 'nicky'];
+    
+    const femaleVoice = voices.find(voice => {
+      const nameLower = voice.name.toLowerCase();
+      const isEnglish = voice.lang.startsWith('en-') || voice.lang === 'en';
+      const isFemale = femaleKeywords.some(keyword => nameLower.includes(keyword));
+      return isEnglish && isFemale;
+    });
+
+    if (femaleVoice) {
+      console.log("🎭 Found female voice:", femaleVoice.name);
+      return femaleVoice;
+    }
+
+    // Fallback: find any English voice that sounds natural
+    const englishVoice = voices.find(voice => 
+      (voice.lang.startsWith('en-') || voice.lang === 'en') && 
+      voice.localService !== false
+    );
+
+    if (englishVoice) {
+      console.log("🔄 Using fallback English voice:", englishVoice.name);
+      return englishVoice;
+    }
+
+    console.log("⚠️ No suitable voice found, using system default");
+    return null;
   }
 
   initializeQuickActions() {
@@ -252,13 +340,38 @@ class SimpleChatWidget {
       if (this.ttsEnabled) {
         icon.className = 'fas fa-volume-up';
         this.elements.chatTtsBtn.style.background = 'rgba(255, 255, 255, 0.1)';
-        this.elements.chatTtsBtn.title = 'Disable Voice';
+        this.elements.chatTtsBtn.title = this.selectedVoice ? 
+          `Voice: ${this.selectedVoice.name} (Click to disable)` : 
+          'Disable Voice';
       } else {
         icon.className = 'fas fa-volume-mute';
         this.elements.chatTtsBtn.style.background = 'rgba(255, 255, 255, 0.3)';
         this.elements.chatTtsBtn.title = 'Enable Voice';
       }
     }
+  }
+
+  // Add method to show available voices for debugging
+  showAvailableVoices() {
+    if (!this.synthesis) return;
+    
+    const voices = this.synthesis.getVoices();
+    console.log("🎭 All available voices:");
+    voices.forEach((voice, index) => {
+      const gender = this.guessVoiceGender(voice.name);
+      console.log(`${index + 1}. ${voice.name} (${voice.lang}) - ${gender} - Local: ${voice.localService}`);
+    });
+  }
+
+  guessVoiceGender(voiceName) {
+    const femaleNames = ['samantha', 'karen', 'zira', 'hazel', 'aria', 'jenny', 'susan', 'allison', 'ava', 'serena', 'zoey', 'nicky', 'female', 'woman', 'girl', 'veena', 'fiona', 'moira', 'tessa'];
+    const maleNames = ['alex', 'daniel', 'david', 'mark', 'paul', 'richard', 'thomas', 'male', 'man'];
+    
+    const nameLower = voiceName.toLowerCase();
+    
+    if (femaleNames.some(name => nameLower.includes(name))) return '♀️ Female';
+    if (maleNames.some(name => nameLower.includes(name))) return '♂️ Male';
+    return '❓ Unknown';
   }
 
   handleInputChange() {
@@ -348,19 +461,39 @@ class SimpleChatWidget {
     const cleanMessage = message
       .replace(/\*\*(.*?)\*\*/g, '$1')
       .replace(/\*(.*?)\*/g, '$1')
-      .replace(/[📦👤💰🔧🎥💻📚🎓↩️🚨😊😞🤔😐]/g, '')
+      .replace(/[📦👤💰🔧🎥💻📚🎓↩️🚨😊😞🤔😐🌍⚡🎯🔍💡]/g, '')
       .replace(/\n/g, ' ')
       .replace(/\s+/g, ' ')
+      .replace(/\•/g, '')
+      .replace(/\d+\./g, '')
       .trim();
 
     if (cleanMessage.length > 0) {
       const utterance = new SpeechSynthesisUtterance(cleanMessage);
-      utterance.rate = 0.9;
-      utterance.pitch = 1;
-      utterance.volume = 0.8;
+      
+      // Use selected female voice if available
+      if (this.selectedVoice) {
+        utterance.voice = this.selectedVoice;
+        console.log("🎭 Using voice:", this.selectedVoice.name);
+      }
+      
+      // Calm, pleasant voice settings for female voice
+      utterance.rate = 0.85;        // Slightly slower for calmness
+      utterance.pitch = 1.1;        // Slightly higher pitch for femininity
+      utterance.volume = 0.8;       // Comfortable volume
+      
+      // Add pauses for better flow
+      const processedMessage = cleanMessage
+        .replace(/\./g, '. ')       // Add pause after periods
+        .replace(/\,/g, ', ')       // Add pause after commas
+        .replace(/\:/g, ': ')       // Add pause after colons
+        .replace(/\s+/g, ' ');      // Clean up extra spaces
+
+      utterance.text = processedMessage;
 
       utterance.onstart = () => {
-        console.log("🔊 Speaking:", cleanMessage.substring(0, 50) + "...");
+        console.log("🔊 Speaking with", this.selectedVoice ? this.selectedVoice.name : "default voice");
+        console.log("💬 Message:", processedMessage.substring(0, 50) + "...");
         this.showTTSStatus();
       };
 
@@ -374,7 +507,10 @@ class SimpleChatWidget {
         this.hideTTSStatus();
       };
 
-      this.synthesis.speak(utterance);
+      // Add a small delay to ensure voice is properly set
+      setTimeout(() => {
+        this.synthesis.speak(utterance);
+      }, 100);
     }
   }
 
@@ -508,6 +644,11 @@ class SimpleChatWidget {
     if (this.elements.welcomeTime) {
       this.elements.welcomeTime.textContent = this.getCurrentTime();
     }
+    
+    // Show available voices for debugging (only in console)
+    setTimeout(() => {
+      this.showAvailableVoices();
+    }, 2000);
   }
 
   updateConnectionStatus(connected) {
