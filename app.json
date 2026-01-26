@@ -1,0 +1,54 @@
+{
+  "name": "RVCE Campus Store - SupportX AI",
+  "description": "AI-powered customer support chatbot for RVCE Campus Store with sentiment analysis and order tracking",
+  "repository": "https://github.com/your-username/rvce-campus-store",
+  "logo": "https://your-domain.com/logo.png",
+  "keywords": [
+    "flask",
+    "chatbot",
+    "ai",
+    "customer-support",
+    "sentiment-analysis",
+    "socketio",
+    "ecommerce"
+  ],
+  "stack": "heroku-22",
+  "buildpacks": [
+    {
+      "url": "heroku/python"
+    }
+  ],
+  "formation": {
+    "web": {
+      "quantity": 1,
+      "size": "basic"
+    }
+  },
+  "addons": [
+    {
+      "plan": "heroku-redis:mini",
+      "as": "REDIS"
+    }
+  ],
+  "env": {
+    "SECRET_KEY": {
+      "description": "A secret key for verifying the integrity of signed cookies",
+      "generator": "secret"
+    },
+    "FLASK_ENV": {
+      "description": "Flask environment",
+      "value": "production"
+    },
+    "FLASK_DEBUG": {
+      "description": "Flask debug mode",
+      "value": "False"
+    },
+    "CORS_ORIGINS": {
+      "description": "Allowed CORS origins (comma-separated)",
+      "value": "*"
+    }
+  },
+  "scripts": {
+    "postdeploy": "echo 'RVCE Campus Store deployed successfully!'"
+  }
+}

@@ -1,0 +1,526 @@
+from flask import Flask, render_template, request, jsonify
+from flask_socketio import SocketIO, emit
+import json
+import time
+import os
+from dotenv import load_dotenv
+
+# Load environment variables
+load_dotenv()
+
+# Import sentiment analysis - prioritize local analysis
+try:
+    from services.local_sentiment import analyze_local_sentiment
+    SENTIMENT_AVAILABLE = True
+    SENTIMENT_SERVICE = "Local Rules-Based"
+    print("✅ Local sentiment analysis loaded")
+    
+    # Use local sentiment analysis
+    def analyze_message_sentiment(message):
+        return analyze_local_sentiment(message)
+    
+    def is_sentiment_available():
+        return True
+    
+    def get_sentiment_status():
+        return {'available': True, 'service': 'Local Rules-Based Analysis', 'region': 'N/A'}
+        
+except ImportError as e:
+    print(f"⚠️ Local sentiment analysis not available: {e}")
+    try:
+        from services.sentiment_analyzer import analyze_message_sentiment, is_sentiment_available, get_sentiment_status
+        SENTIMENT_AVAILABLE = True
+        SENTIMENT_SERVICE = "Amazon Comprehend"
+        print("✅ Amazon Comprehend sentiment analysis loaded")
+    except ImportError as e2:
+        print(f"❌ No sentiment analysis available: {e2}")
+        SENTIMENT_AVAILABLE = False
+        SENTIMENT_SERVICE = "None"
+        
+        # Fallback functions
+        def analyze_message_sentiment(message):
+            return {'analysis_available': False}
+        
+        def is_sentiment_available():
+            return False
+        
+        def get_sentiment_status():
+            return {'available': False, 'service': 'Not configured'}
+
+app = Flask(__name__)
+app.config['SECRET_KEY'] = 'dev-secret-key'
+socketio = SocketIO(app, cors_allowed_origins="*")
+
+# Simple in-memory session storage
+sessions = {}
+
+# Load FAQ data and customer orders
+def load_faq_data():
+    try:
+        with open('datasets/ai_customer_support_data.json', 'r') as f:
+            return json.load(f)
+    except:
+        return []
+
+def load_customer_orders():
+    try:
+        with open('datasets/customer_order_dataset.json', 'r') as f:
+            return json.load(f)
+    except:
+        return []
+
+faq_data = load_faq_data()
+customer_orders = load_customer_orders()
+
+def find_customer_by_id(customer_id):
+    """Find customer by ID with flexible matching"""
+    customer_id = customer_id.upper().strip()
+    
+    # Try exact match first
+    for customer in customer_orders:
+        if customer.get('customer_id', '').upper() == customer_id:
+            return customer
+    
+    # Try partial match (e.g., if user types CUST220 instead of CUST0220)
+    for customer in customer_orders:
+        cust_id = customer.get('customer_id', '').upper()
+        if customer_id in cust_id or cust_id in customer_id:
+            return customer
+    
+    return None
+
+def find_order_by_id(order_id):
+    """Find order by ID across all customers"""
+    order_id = order_id.upper().strip()
+    
+    for customer in customer_orders:
+        for order in customer.get('orders', []):
+            if order.get('order_id', '').upper() == order_id:
+                return order, customer
+    
+    return None, None
+
+def extract_ids_from_message(message):
+    """Extract customer IDs and order IDs from message with improved patterns"""
+    import re
+    
+    # Look for customer ID patterns (CUST followed by numbers)
+    customer_matches = re.findall(r'CUST\d+', message.upper())
+    
+    # Look for order ID patterns (ORD followed by numbers)
+    order_matches = re.findall(r'ORD\d+', message.upper())
+    
+    # Also look for standalone numbers that might be order/customer IDs
+    if not customer_matches and not order_matches:
+        # Look for numbers that might be IDs
+        numbers = re.findall(r'\b\d{4,6}\b', message)
+        
+        # Check if message context suggests these are order/customer IDs
+        message_lower = message.lower()
+        
+        for number in numbers:
+            # If context suggests customer ID
+            if any(word in message_lower for word in ['customer', 'cust', 'user']):
+                # Try to format as customer ID
+                if len(number) <= 4:
+                    customer_matches.append(f"CUST{number.zfill(4)}")
+            
+            # If context suggests order ID
+            elif any(word in message_lower for word in ['order', 'ord', 'track', 'status']):
+                # Try to format as order ID
+                if len(number) >= 4:
+                    order_matches.append(f"ORD{number}")
+    
+    return customer_matches, order_matches
+
+def get_enhanced_response_with_sentiment(message, sentiment_analysis):
+    """Get response adjusted for customer sentiment"""
+    base_response = get_simple_response(message)
+    
+    if not sentiment_analysis.get('analysis_available'):
+        return base_response
+    
+    sentiment_data = sentiment_analysis.get('sentiment')
+    if not sentiment_data:
+        return base_response
+    
+    sentiment = sentiment_data.get('sentiment')
+    tone_adjustment = sentiment_analysis.get('tone_adjustment', 'neutral')
+    should_escalate = sentiment_analysis.get('should_escalate', False)
+    
+    # Adjust response based on sentiment
+    if (tone_adjustment == 'empathetic' or tone_adjustment == 'urgent_empathetic') and sentiment == 'NEGATIVE':
+        # Add empathetic prefix for negative sentiment
+        empathetic_prefix = "I understand this must be frustrating for you. "
+        if should_escalate or tone_adjustment == 'urgent_empathetic':
+            escalation_note = "\n\n🚨 **Priority Support**: I'm flagging this for immediate attention from our support team."
+            base_response = empathetic_prefix + base_response + escalation_note
+        else:
+            base_response = empathetic_prefix + base_response
+    
+    elif tone_adjustment == 'enthusiastic' and sentiment == 'POSITIVE':
+        # Add enthusiastic elements for positive sentiment
+        if "thank" in message.lower() or "great" in message.lower():
+            base_response = "I'm so glad I could help! 😊 " + base_response
+    
+    elif tone_adjustment == 'careful' and sentiment == 'MIXED':
+        # Add clarifying elements for mixed sentiment
+        clarifying_suffix = "\n\nPlease let me know if you need any clarification or have additional concerns."
+        base_response = base_response + clarifying_suffix
+    
+    return base_response
+
+def get_simple_response(message):
+    """Enhanced rule-based responses for RVCE Campus Store with order/customer lookup"""
+    message_lower = message.lower()
+    message_upper = message.upper()
+    
+    # Extract customer and order IDs from the message
+    customer_ids, order_ids = extract_ids_from_message(message)
+    
+    # Handle specific customer lookup
+    if customer_ids:
+        customer_id = customer_ids[0]
+        customer = find_customer_by_id(customer_id)
+        
+        if customer:
+            name = customer.get('name', 'Customer')
+            orders = customer.get('orders', [])
+            
+            response = f"📋 **Customer Details for {customer_id}:**\n\n"
+            response += f"👤 **Name:** {name}\n"
+            response += f"📦 **Total Orders:** {len(orders)}\n\n"
+            
+            if orders:
+                response += "**Recent Orders:**\n"
+                for i, order in enumerate(orders[-3:], 1):  # Show last 3 orders
+                    status_emoji = "🚚" if order.get('status') == 'In Transit' else "✅" if order.get('status') == 'Delivered' else "↩️" if order.get('status') == 'Returned' else "📦"
+                    response += f"{i}. {status_emoji} **{order.get('order_id')}** - {order.get('product')} (₹{order.get('amount', 0):,})\n"
+                    response += f"   Status: {order.get('status')} | Platform: {order.get('platform')} | Payment: {order.get('payment_mode')}\n\n"
+            
+            response += "Need help with any specific order? Just ask!"
+            return response
+        else:
+            # Suggest valid customer IDs
+            return f"❌ Sorry, I couldn't find customer {customer_id} in our RVCE campus store records.\n\n💡 **Please check the customer ID and try again.**\n\n📋 **Valid customer ID examples:**\n• CUST0001 (Isha - 2 orders)\n• CUST0002 (Riya - 3 orders)\n• CUST0003 (Arjun - 4 orders)\n• CUST0007 (Aditya - 2 orders)\n\n🔍 **Tip:** Customer IDs are in format CUST0001 to CUST0050. Make sure to include 'CUST' before the numbers!"
+    
+    # Handle specific order lookup
+    if order_ids:
+        order_id = order_ids[0]
+        order, customer = find_order_by_id(order_id)
+        
+        if order and customer:
+            status_emoji = "🚚" if order.get('status') == 'In Transit' else "✅" if order.get('status') == 'Delivered' else "↩️" if order.get('status') == 'Returned' else "📦"
+            
+            response = f"📦 **Order Details for {order_id}:**\n\n"
+            response += f"{status_emoji} **Status:** {order.get('status')}\n"
+            response += f"🛍️ **Product:** {order.get('product')}\n"
+            response += f"💰 **Amount:** ₹{order.get('amount', 0):,}\n"
+            response += f"💳 **Payment:** {order.get('payment_mode')}\n"
+            response += f"🏪 **Platform:** {order.get('platform')}\n"
+            response += f"👤 **Customer:** {customer.get('name')} ({customer.get('customer_id')})\n\n"
+            
+            if order.get('status') == 'In Transit':
+                response += "🚚 Your order is on the way! You'll receive updates as it progresses."
+            elif order.get('status') == 'Delivered':
+                response += "✅ Great! Your order has been delivered successfully."
+            elif order.get('status') == 'Returned':
+                response += "↩️ This order has been returned. If you need a refund update, let me know!"
+            
+            return response
+        else:
+            # Suggest valid order IDs
+            return f"❌ Sorry, I couldn't find order {order_id} in our RVCE campus store records.\n\n💡 **Please check the order ID and try again.**\n\n📋 **Valid order ID examples:**\n• ORD54582 (Groceries - In Transit)\n• ORD63640 (Shoes - Delivered)\n• ORD90495 (Burger - Delivered)\n• ORD82776 (Burger - Returned)\n\n🔍 **Tip:** Order IDs are usually in your email confirmation. Make sure to include 'ORD' before the numbers!"
+    
+    # Order tracking (general) - improved patterns
+    if any(word in message_lower for word in ['order', 'track', 'status']) and not order_ids:
+        # Check for common variations
+        if any(phrase in message_lower for phrase in ['order status', 'track order', 'order number', 'my order']):
+            return "📦 **Order Tracking Help:**\n\nI can help you track your RVCE campus store order! Please provide your order ID in one of these formats:\n\n💡 **Examples:**\n• 'Track ORD54582'\n• 'Status of ORD63640'\n• 'Order ORD90495 status'\n• 'Where is my order ORD82776?'\n\n🔍 **Find your order ID:** Check your email confirmation - it starts with 'ORD' followed by numbers.\n\n📋 **Try a sample:** Type 'Track ORD54582' to see how it works!"
+        else:
+            return "📦 **Order Tracking:**\n\nI can help you track your RVCE campus store order! Please provide your order ID (like ORD12345) and I'll look it up for you.\n\n💡 **Examples:**\n• 'Track order ORD54582'\n• 'Status of ORD63640'\n\n🔍 **Tip:** Your order ID is in your email confirmation!"
+    
+    # Customer details (general)
+    if any(word in message_lower for word in ['customer', 'details', 'info']) and not customer_ids:
+        return "I can help you find customer details! Please provide the customer ID (like CUST0001) and I'll look it up for you.\n\nExample: 'Details of CUST0001' or 'Customer info CUST0002'"
+    
+    # Returns and refunds
+    if any(word in message_lower for word in ['return', 'refund', 'cancel']):
+        return "I understand you'd like to return or cancel an item from your RVCE campus store purchase. I can help you with that! Please provide your order ID so I can assist you with the return process."
+    
+    # Billing issues
+    if any(word in message_lower for word in ['billing', 'payment', 'charge', 'money']):
+        return "I can help with billing questions for your RVCE campus store purchases! Please let me know what specific billing issue you're experiencing, and I'll do my best to assist you."
+    
+    # Delivery issues
+    if any(word in message_lower for word in ['delivery', 'shipping', 'arrived', 'late', 'campus']):
+        return "I can help with campus delivery concerns! We offer delivery to RVCE hostels and campus locations. Please provide your order ID and I'll check the delivery status for you."
+    
+    # Books and textbooks
+    if any(word in message_lower for word in ['book', 'textbook', 'notes', 'study']):
+        return "Looking for textbooks or study materials? Our RVCE campus store has a wide selection of engineering textbooks, reference books, and study guides. What subject or book are you looking for?"
+    
+    # Electronics
+    if any(word in message_lower for word in ['laptop', 'phone', 'electronics', 'gadget']):
+        return "We have great deals on electronics for RVCE students! From laptops and smartphones to calculators and accessories. Are you looking for something specific?"
+    
+    # Student discounts
+    if any(word in message_lower for word in ['discount', 'student', 'offer', 'deal']):
+        return "Yes! We offer special student discounts for RVCE students. Show your student ID to get up to 50% off on electronics, books, and campus essentials. What are you interested in purchasing?"
+    
+    # Campus essentials
+    if any(word in message_lower for word in ['lab coat', 'id card', 'uniform', 'supplies']):
+        return "We stock all RVCE campus essentials including lab coats, ID card holders, uniforms, and laboratory supplies. What specific items do you need?"
+    
+    # Product-specific help responses
+    # TV/Smart TV issues (check first to avoid conflicts)
+    if any(word in message_lower for word in ['tv', 'smart tv', 'lg', 'peripheral', 'compatibility', 'television', 'tv setup']):
+        return "📺 **Smart TV Setup Help:**\n\n1️⃣ **Network check** - Ensure all devices are on the same WiFi network\n2️⃣ **Update firmware** - Update your TV's firmware to latest version\n3️⃣ **Restart devices** - Restart both TV and connected devices\n4️⃣ **Try different ports** - Use different HDMI ports if using wired connections\n5️⃣ **Check interference** - Look for interference from other wireless devices\n\n🔧 Still having issues? Our tech support team can help!"
+    
+    # GoPro/Camera setup issues
+    if any(word in message_lower for word in ['gopro', 'camera', 'hero', 'how does gopro work', 'gopro works']) or ('setup' in message_lower and any(word in message_lower for word in ['gopro', 'camera'])):
+        return "🎥 **GoPro Setup Help:**\n\n1️⃣ **Charge the device** - Ensure your GoPro is fully charged\n2️⃣ **Download GoPro app** - Get the latest GoPro app on your phone\n3️⃣ **Enable connectivity** - Turn on Bluetooth and WiFi on your phone\n4️⃣ **Follow pairing** - Use the in-app pairing instructions\n5️⃣ **Troubleshooting** - If issues persist, reset the camera by holding the mode button for 10 seconds\n\n📱 Need more help? Check the GoPro support section in our app!"
+    
+    # Dell/Laptop power issues
+    if any(word in message_lower for word in ['dell', 'xps', 'laptop', 'won\'t turn on', 'power', 'charging', 'laptop not working']):
+        return "💻 **Dell XPS/Laptop Power Issues:**\n\n1️⃣ **Try different outlet** - Test with a different power outlet\n2️⃣ **Battery reset** - Remove battery, hold power button for 15 seconds, reconnect\n3️⃣ **Check power adapter** - Ensure the power adapter LED is lit\n4️⃣ **AC only test** - Try powering on without battery (AC adapter only)\n5️⃣ **Original charger** - Make sure you're using the original Dell adapter\n\n⚡ Need a replacement charger? Check our electronics section!"
+    
+    # Microsoft Office/Software issues
+    if any(word in message_lower for word in ['microsoft', 'office', 'account', 'subscription', 'word', 'excel', 'powerpoint']):
+        return "🏢 **Microsoft Office Help:**\n\n1️⃣ **Sign out and in** - Try signing out and back into your account\n2️⃣ **Clear cache** - Clear your browser cache and cookies\n3️⃣ **Account recovery** - Use Microsoft Account recovery tool\n4️⃣ **Check subscription** - Verify subscription status in Microsoft account dashboard\n5️⃣ **Contact Microsoft** - For billing issues, contact Microsoft support directly\n\n📚 Need Office for students? Check our software section for student discounts!"
+    
+    # General technical issues
+    if any(word in message_lower for word in ['device not working', 'hardware failure', 'software crash', 'system error', 'technical problem']):
+        return "🔧 **General Technical Support:**\n\n1️⃣ **Restart device** - Turn the device off and on again\n2️⃣ **Check updates** - Look for and install software updates\n3️⃣ **Secure connections** - Ensure all cables and connections are secure\n4️⃣ **Safe mode** - Try using the device in safe mode if available\n5️⃣ **Contact support** - Reach out to technical support if issue continues\n\n🛠️ Need replacement parts? Browse our electronics and accessories section!"
+    
+    # General greetings
+    if any(word in message_lower for word in ['hello', 'hi', 'hey', 'good morning', 'good afternoon']):
+        return "Hello! I'm SupportX AI, your RVCE Campus Store assistant! I can help you with:\n\n📦 Order tracking (provide order ID like ORD12345)\n👤 Customer details (provide customer ID like CUST0001)\n↩️ Returns and refunds\n💰 Billing questions\n📚 Textbooks and study materials\n💻 Electronics and gadgets\n🎓 Student discounts\n🔧 Technical support (GoPro, laptops, software)\n\nWhat can I assist you with today?"
+    
+    # Handle standalone numbers that might be order/customer IDs
+    if message.strip().isdigit() and len(message.strip()) >= 4:
+        number = message.strip()
+        return f"🔍 **Number Detected: {number}**\n\nI see you entered a number. This could be:\n\n📦 **Order ID?** Try: 'Track ORD{number}'\n👤 **Customer ID?** Try: 'Details of CUST{number.zfill(4)}'\n\n💡 **Examples:**\n• If it's an order: 'Track ORD{number}'\n• If it's a customer: 'Details of CUST{number.zfill(4)}'\n\n🤖 **Or just tell me:** 'This is my order number' or 'This is my customer ID'"
+    if faq_data:
+        # First try exact phrase matching
+        for faq in faq_data:
+            faq_question = faq.get('question', '').lower()
+            if message_lower in faq_question or faq_question in message_lower:
+                return faq.get('answer', '')
+        
+        # Then try keyword matching
+        message_words = set(message_lower.split())
+        best_match = None
+        best_score = 0
+        
+        for faq in faq_data:
+            faq_question = faq.get('question', '').lower()
+            faq_words = set(faq_question.split())
+            
+            # Calculate match score
+            common_words = len(message_words.intersection(faq_words))
+            if common_words > best_score and common_words >= 2:  # At least 2 words match
+                best_score = common_words
+                best_match = faq
+        
+        if best_match:
+            return best_match.get('answer', '')
+    
+    # Help and how-to questions
+    if any(word in message_lower for word in ['how', 'help', 'guide', 'tutorial', 'instructions', 'steps']):
+        if any(word in message_lower for word in ['gopro', 'camera']):
+            return "🎥 **GoPro Setup Help:**\n\n1️⃣ **Charge the device** - Ensure your GoPro is fully charged\n2️⃣ **Download GoPro app** - Get the latest GoPro app on your phone\n3️⃣ **Enable connectivity** - Turn on Bluetooth and WiFi on your phone\n4️⃣ **Follow pairing** - Use the in-app pairing instructions\n5️⃣ **Troubleshooting** - If issues persist, reset the camera by holding the mode button for 10 seconds\n\n📱 Need more help? Check the GoPro support section in our app!"
+        elif any(word in message_lower for word in ['order', 'track', 'purchase']):
+            return "📦 **How to Track Orders:**\n\n1️⃣ **Find your order ID** - Check your email confirmation (format: ORD12345)\n2️⃣ **Use chat command** - Type 'Track ORD12345' (replace with your order ID)\n3️⃣ **Check status** - I'll show you real-time order status\n4️⃣ **Get updates** - You'll see delivery progress and estimated time\n\n💡 **Example:** Try saying 'Track ORD54582' to see how it works!"
+        elif any(word in message_lower for word in ['return', 'refund']):
+            return "↩️ **How to Return Items:**\n\n1️⃣ **Get your order ID** - Find it in your email confirmation\n2️⃣ **Contact us** - Tell me your order ID and reason for return\n3️⃣ **Return approval** - I'll process your return request\n4️⃣ **Package item** - Use original packaging if possible\n5️⃣ **Drop off** - Bring to campus store or schedule pickup\n\n📋 **Return Policy:** 30 days for most items, 7 days for electronics"
+        else:
+            return "🤔 I'd be happy to help! I can provide step-by-step guidance for:\n\n🎥 **Tech Setup** - GoPro, laptops, software\n📦 **Order Management** - Tracking, returns, refunds\n🛍️ **Shopping** - Product info, discounts, availability\n📚 **Campus Services** - Textbooks, supplies, delivery\n\nWhat specific topic would you like help with?"
+    
+    # Default response with smart suggestions
+    return "I'm SupportX AI, here to help with your RVCE campus shopping needs! 🎯\n\n**I can help you with:**\n📦 **Order tracking** - Say 'Track ORD12345'\n👤 **Customer details** - Say 'Details of CUST0001'\n🎥 **Tech support** - Ask 'How does GoPro work?'\n💻 **Device help** - Say 'Laptop not working'\n📚 **Product info** - Ask about textbooks, electronics\n🎓 **Student discounts** - Ask about available offers\n↩️ **Returns & refunds** - Get help with returns\n💰 **Billing questions** - Resolve payment issues\n\n💡 **Quick tip:** Be specific about what you need help with, and I'll provide detailed step-by-step guidance!\n\n**What would you like assistance with today?**"
+
+@app.route('/')
+def index():
+    return render_template('ecommerce_simple.html')
+
+@app.route('/basic')
+def basic_chat():
+    return render_template('index.html')
+
+@app.route('/ecommerce')
+def ecommerce():
+    return render_template('ecommerce_simple.html')
+
+@app.route('/debug')
+def debug():
+    return render_template('chat_debug.html')
+
+@app.route('/api/sentiment/status')
+def sentiment_status():
+    """API endpoint to check sentiment analysis status"""
+    return jsonify(get_sentiment_status())
+
+@app.route('/api/session/<session_id>/sentiment')
+def session_sentiment(session_id):
+    """API endpoint to get sentiment history for a session"""
+    if session_id in sessions:
+        sentiment_history = sessions[session_id].get('sentiment_history', [])
+        return jsonify({
+            'session_id': session_id,
+            'sentiment_history': sentiment_history,
+            'total_messages': len(sessions[session_id].get('messages', [])),
+            'sentiment_available': SENTIMENT_AVAILABLE
+        })
+    else:
+        return jsonify({'error': 'Session not found'}), 404
+
+@app.route('/sentiment')
+def sentiment_dashboard():
+    """Sentiment analysis dashboard"""
+    return render_template('sentiment_dashboard.html')
+
+@app.route('/api/test-sentiment', methods=['POST'])
+def test_sentiment():
+    """API endpoint to test sentiment analysis"""
+    try:
+        data = request.get_json()
+        message = data.get('message', '').strip()
+        
+        if not message:
+            return jsonify({'error': 'Message is required'}), 400
+        
+        if not SENTIMENT_AVAILABLE:
+            return jsonify({'error': 'Sentiment analysis not available'}), 503
+        
+        # Analyze sentiment
+        analysis = analyze_message_sentiment(message)
+        
+        return jsonify(analysis)
+        
+    except Exception as e:
+        print(f"❌ Test sentiment error: {e}")
+        return jsonify({'error': 'Sentiment analysis failed'}), 500
+
+@socketio.on('connect')
+def handle_connect():
+    print(f"Client connected: {request.sid}")
+    emit('connection_confirmed', {'status': 'connected', 'session_id': request.sid})
+
+@socketio.on('disconnect')
+def handle_disconnect():
+    print(f"Client disconnected: {request.sid}")
+
+@socketio.on('user_message')
+def handle_user_message(data):
+    try:
+        message = data.get('message', '').strip()
+        session_id = data.get('session_id') or request.sid
+        
+        print(f"📝 Received message: '{message}' from session: {session_id}")
+        
+        if not message:
+            emit('bot_message', {"message": "I didn't receive any message. Could you please try again?"})
+            return
+        
+        # Analyze sentiment if available
+        sentiment_analysis = None
+        if SENTIMENT_AVAILABLE:
+            try:
+                sentiment_analysis = analyze_message_sentiment(message)
+                if sentiment_analysis.get('sentiment'):
+                    sentiment_info = sentiment_analysis['sentiment']
+                    emoji = get_sentiment_emoji(sentiment_info['sentiment'])
+                    print(f"📊 Sentiment: {sentiment_info['sentiment']} {emoji} (confidence: {max(sentiment_info['confidence_scores'].values()):.2f})")
+                    
+                    if sentiment_analysis.get('should_escalate'):
+                        print(f"🚨 High priority - negative sentiment detected")
+            except Exception as e:
+                print(f"⚠️ Sentiment analysis error: {e}")
+                sentiment_analysis = {'analysis_available': False}
+        
+        # Get response (with sentiment adjustment if available)
+        if sentiment_analysis and sentiment_analysis.get('analysis_available'):
+            response = get_enhanced_response_with_sentiment(message, sentiment_analysis)
+        else:
+            response = get_simple_response(message)
+        
+        # Store in session (simple memory storage)
+        if session_id not in sessions:
+            sessions[session_id] = {'messages': [], 'sentiment_history': []}
+        
+        # Store message with sentiment data
+        message_data = {
+            'user': message,
+            'bot': response,
+            'timestamp': time.time()
+        }
+        
+        if sentiment_analysis and sentiment_analysis.get('sentiment'):
+            message_data['sentiment'] = sentiment_analysis['sentiment']['sentiment']
+            message_data['sentiment_confidence'] = max(sentiment_analysis['sentiment']['confidence_scores'].values())
+        
+        sessions[session_id]['messages'].append(message_data)
+        
+        # Track sentiment history
+        if sentiment_analysis and sentiment_analysis.get('sentiment'):
+            sessions[session_id].setdefault('sentiment_history', []).append({
+                'sentiment': sentiment_analysis['sentiment']['sentiment'],
+                'confidence': max(sentiment_analysis['sentiment']['confidence_scores'].values()),
+                'timestamp': time.time()
+            })
+        
+        # Prepare response data
+        response_data = {
+            'message': response,
+            'conversation_state': 'active',
+            'is_human_flow': True
+        }
+        
+        # Add sentiment info to response if available (for debugging/admin)
+        if sentiment_analysis and sentiment_analysis.get('sentiment'):
+            response_data['sentiment_detected'] = {
+                'sentiment': sentiment_analysis['sentiment']['sentiment'],
+                'confidence': max(sentiment_analysis['sentiment']['confidence_scores'].values()),
+                'should_escalate': sentiment_analysis.get('should_escalate', False)
+            }
+        
+        # Send response
+        emit('bot_message', response_data)
+        
+    except Exception as e:
+        print(f"❌ Error processing message: {e}")
+        import traceback
+        traceback.print_exc()
+        emit('bot_message', {
+            "message": "I'm sorry, I encountered an issue. Could you please try again?"
+        })
+
+def get_sentiment_emoji(sentiment: str) -> str:
+    """Get emoji representation of sentiment"""
+    emoji_map = {
+        'POSITIVE': '😊',
+        'NEGATIVE': '😞',
+        'NEUTRAL': '😐',
+        'MIXED': '🤔'
+    }
+    return emoji_map.get(sentiment, '😐')
+
+@socketio.on('clear_session')
+def handle_clear_session():
+    session_id = request.sid
+    if session_id in sessions:
+        del sessions[session_id]
+    
+    emit('session_cleared', {
+        'message': 'Session cleared successfully',
+        'session_id': session_id,
+        'fresh_start': True
+    })
+
+if __name__ == '__main__':
+    print("🚀 Starting Simple AI Assistant...")
+    print("🌐 Access at: http://localhost:5002")
+    print("🔧 E-commerce interface at: http://localhost:5002/ecommerce")
+    
+    socketio.run(app, debug=True, host='0.0.0.0', port=5002)
