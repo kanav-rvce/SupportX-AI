@@ -10,11 +10,15 @@ class SimpleChatWidget {
     this.ttsEnabled = true;
     this.hasSpokenWithBrowser = false;
     this.sessionId = this.generateSessionId();
+    this.recognition = null;
+    this.synthesis = window.speechSynthesis;
 
     // Initialize step by step
     this.initializeElements();
     this.initializeEventListeners();
     this.initializeQuickActions();
+    this.initializeSpeechRecognition();
+    this.initializeTTS();
 
     // Set welcome time
     this.updateWelcomeTime();
@@ -92,17 +96,76 @@ class SimpleChatWidget {
       this.autoResizeTextarea();
     });
 
-    // Voice button (placeholder)
+    // Voice button
     this.elements.chatVoiceBtn?.addEventListener("click", () => {
-      console.log("Voice input not available in Vercel deployment");
+      this.toggleVoiceRecording();
     });
 
-    // TTS button (placeholder)
+    // TTS button
     this.elements.chatTtsBtn?.addEventListener("click", () => {
-      console.log("TTS not available in Vercel deployment");
+      this.toggleTTS();
     });
 
     console.log("✅ Event listeners set up");
+  }
+
+  initializeSpeechRecognition() {
+    console.log("🎤 Initializing speech recognition...");
+
+    if ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window) {
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      this.recognition = new SpeechRecognition();
+      
+      this.recognition.continuous = false;
+      this.recognition.interimResults = false;
+      this.recognition.lang = 'en-US';
+
+      this.recognition.onstart = () => {
+        console.log("🎤 Voice recognition started");
+        this.isRecording = true;
+        this.updateVoiceButton();
+      };
+
+      this.recognition.onresult = (event) => {
+        const transcript = event.results[0][0].transcript;
+        console.log("🎤 Voice input:", transcript);
+        
+        this.elements.chatInput.value = transcript;
+        this.handleInputChange();
+        this.sendMessage();
+      };
+
+      this.recognition.onerror = (event) => {
+        console.error("🎤 Voice recognition error:", event.error);
+        this.isRecording = false;
+        this.updateVoiceButton();
+      };
+
+      this.recognition.onend = () => {
+        console.log("🎤 Voice recognition ended");
+        this.isRecording = false;
+        this.updateVoiceButton();
+      };
+
+      console.log("✅ Speech recognition initialized");
+    } else {
+      console.log("⚠️ Speech recognition not supported");
+    }
+  }
+
+  initializeTTS() {
+    console.log("🔊 Initializing text-to-speech...");
+
+    if ('speechSynthesis' in window) {
+      this.synthesis = window.speechSynthesis;
+      console.log("✅ Text-to-speech initialized");
+      
+      // Update TTS button state
+      this.updateTTSButton();
+    } else {
+      console.log("⚠️ Text-to-speech not supported");
+      this.ttsEnabled = false;
+    }
   }
 
   initializeQuickActions() {
@@ -147,6 +210,55 @@ class SimpleChatWidget {
     this.isOpen = false;
     this.elements.chatPanel?.classList.remove("open");
     console.log("Chat closed");
+  }
+
+  toggleVoiceRecording() {
+    if (!this.recognition) {
+      alert("Voice recognition is not supported in your browser. Please use Chrome, Edge, or Safari.");
+      return;
+    }
+
+    if (this.isRecording) {
+      this.recognition.stop();
+    } else {
+      this.recognition.start();
+    }
+  }
+
+  toggleTTS() {
+    this.ttsEnabled = !this.ttsEnabled;
+    this.updateTTSButton();
+    console.log(`TTS ${this.ttsEnabled ? "enabled" : "disabled"}`);
+  }
+
+  updateVoiceButton() {
+    if (this.elements.chatVoiceBtn) {
+      const icon = this.elements.chatVoiceBtn.querySelector('i');
+      if (this.isRecording) {
+        icon.className = 'fas fa-stop';
+        this.elements.chatVoiceBtn.style.background = '#ff4757';
+        this.elements.chatVoiceBtn.title = 'Stop Recording';
+      } else {
+        icon.className = 'fas fa-microphone';
+        this.elements.chatVoiceBtn.style.background = '#f0f0f0';
+        this.elements.chatVoiceBtn.title = 'Voice Input';
+      }
+    }
+  }
+
+  updateTTSButton() {
+    if (this.elements.chatTtsBtn) {
+      const icon = this.elements.chatTtsBtn.querySelector('i');
+      if (this.ttsEnabled) {
+        icon.className = 'fas fa-volume-up';
+        this.elements.chatTtsBtn.style.background = 'rgba(255, 255, 255, 0.1)';
+        this.elements.chatTtsBtn.title = 'Disable Voice';
+      } else {
+        icon.className = 'fas fa-volume-mute';
+        this.elements.chatTtsBtn.style.background = 'rgba(255, 255, 255, 0.3)';
+        this.elements.chatTtsBtn.title = 'Enable Voice';
+      }
+    }
   }
 
   handleInputChange() {
@@ -203,6 +315,12 @@ class SimpleChatWidget {
       if (response.ok) {
         // Add bot response
         this.addMessage(data.message, "bot", data.sentiment_detected);
+        
+        // Speak the response if TTS is enabled
+        if (this.ttsEnabled && data.message) {
+          this.speakMessage(data.message);
+        }
+        
         console.log("✅ Message sent successfully");
       } else {
         // Handle error
@@ -218,6 +336,58 @@ class SimpleChatWidget {
 
     this.isSending = false;
     this.handleInputChange();
+  }
+
+  speakMessage(message) {
+    if (!this.ttsEnabled || !this.synthesis) return;
+
+    // Stop any current speech
+    this.synthesis.cancel();
+
+    // Clean message for speech (remove markdown and emojis)
+    const cleanMessage = message
+      .replace(/\*\*(.*?)\*\*/g, '$1')
+      .replace(/\*(.*?)\*/g, '$1')
+      .replace(/[📦👤💰🔧🎥💻📚🎓↩️🚨😊😞🤔😐]/g, '')
+      .replace(/\n/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (cleanMessage.length > 0) {
+      const utterance = new SpeechSynthesisUtterance(cleanMessage);
+      utterance.rate = 0.9;
+      utterance.pitch = 1;
+      utterance.volume = 0.8;
+
+      utterance.onstart = () => {
+        console.log("🔊 Speaking:", cleanMessage.substring(0, 50) + "...");
+        this.showTTSStatus();
+      };
+
+      utterance.onend = () => {
+        console.log("🔊 Speech ended");
+        this.hideTTSStatus();
+      };
+
+      utterance.onerror = (event) => {
+        console.error("🔊 Speech error:", event.error);
+        this.hideTTSStatus();
+      };
+
+      this.synthesis.speak(utterance);
+    }
+  }
+
+  showTTSStatus() {
+    if (this.elements.ttsStatus) {
+      this.elements.ttsStatus.style.display = 'block';
+    }
+  }
+
+  hideTTSStatus() {
+    if (this.elements.ttsStatus) {
+      this.elements.ttsStatus.style.display = 'none';
+    }
   }
 
   addMessage(message, sender, sentimentData = null) {
