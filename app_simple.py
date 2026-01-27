@@ -8,6 +8,15 @@ from dotenv import load_dotenv
 # Load environment variables
 load_dotenv()
 
+# Import memory/session management
+try:
+    from memory.session_manager import SessionManager
+    MEMORY_AVAILABLE = True
+    print("✅ Memory layer imported successfully")
+except ImportError as e:
+    print(f"⚠️ Memory layer not available: {e}")
+    MEMORY_AVAILABLE = False
+
 # Import TTS engine
 try:
     from tts_engine import initialize_tts, is_tts_available, speak_async, get_voice_info
@@ -70,8 +79,18 @@ app = Flask(__name__)
 app.config['SECRET_KEY'] = 'dev-secret-key'
 socketio = SocketIO(app, cors_allowed_origins="*")
 
-# Simple in-memory session storage
-sessions = {}
+# Initialize session manager with persistent storage
+if MEMORY_AVAILABLE:
+    # Use persistent JSON storage for better memory management
+    STORAGE_TYPE = os.getenv('STORAGE_TYPE', 'json')
+    STORAGE_PATH = os.getenv('STORAGE_PATH', 'data/sessions')
+    session_manager = SessionManager(storage_type=STORAGE_TYPE, storage_path=STORAGE_PATH)
+    print(f"✅ Session manager initialized: {STORAGE_TYPE} storage at {STORAGE_PATH}")
+else:
+    # Fallback to simple in-memory storage
+    sessions = {}
+    session_manager = None
+    print("⚠️ Using fallback in-memory session storage")
 
 # Load FAQ data and customer orders
 def load_faq_data():
@@ -429,16 +448,105 @@ def tts_speak():
 @app.route('/api/session/<session_id>/sentiment')
 def session_sentiment(session_id):
     """API endpoint to get sentiment history for a session"""
-    if session_id in sessions:
-        sentiment_history = sessions[session_id].get('sentiment_history', [])
+    if MEMORY_AVAILABLE and session_manager:
+        # Use advanced session management
+        session = session_manager.get_session(session_id)
+        sentiment_history = getattr(session, 'sentiment_history', [])
+        total_messages = len(session.conversation_history)
+        
         return jsonify({
             'session_id': session_id,
             'sentiment_history': sentiment_history,
-            'total_messages': len(sessions[session_id].get('messages', [])),
-            'sentiment_available': SENTIMENT_AVAILABLE
+            'total_messages': total_messages,
+            'sentiment_available': SENTIMENT_AVAILABLE,
+            'storage_type': 'SessionManager',
+            'user_tone': getattr(session, 'user_tone', 'neutral'),
+            'communication_style': getattr(session, 'communication_style', 'friendly')
         })
     else:
-        return jsonify({'error': 'Session not found'}), 404
+        # Fallback to simple storage
+        if session_id in sessions:
+            sentiment_history = sessions[session_id].get('sentiment_history', [])
+            return jsonify({
+                'session_id': session_id,
+                'sentiment_history': sentiment_history,
+                'total_messages': len(sessions[session_id].get('messages', [])),
+                'sentiment_available': SENTIMENT_AVAILABLE,
+                'storage_type': 'Simple'
+            })
+        else:
+            return jsonify({'error': 'Session not found'}), 404
+
+@app.route('/api/session/<session_id>/history')
+def session_history(session_id):
+    """API endpoint to get conversation history for a session"""
+    if MEMORY_AVAILABLE and session_manager:
+        # Use advanced session management
+        session = session_manager.get_session(session_id)
+        
+        return jsonify({
+            'session_id': session_id,
+            'conversation_history': session.conversation_history,
+            'user_name': session.user_name,
+            'communication_style': session.communication_style,
+            'user_tone': session.user_tone,
+            'unresolved_issues': session.unresolved_issues,
+            'created_at': session.created_at,
+            'last_activity': session.last_activity,
+            'storage_type': 'SessionManager'
+        })
+    else:
+        # Fallback to simple storage
+        if session_id in sessions:
+            return jsonify({
+                'session_id': session_id,
+                'messages': sessions[session_id].get('messages', []),
+                'sentiment_history': sessions[session_id].get('sentiment_history', []),
+                'storage_type': 'Simple'
+            })
+        else:
+            return jsonify({'error': 'Session not found'}), 404
+
+@app.route('/api/memory/status')
+def memory_status():
+    """API endpoint to check memory system status"""
+    if MEMORY_AVAILABLE and session_manager:
+        storage_info = session_manager.get_storage_info()
+        return jsonify({
+            'memory_available': True,
+            'storage_info': storage_info,
+            'active_sessions': len(session_manager.sessions),
+            'cleanup_available': True
+        })
+    else:
+        return jsonify({
+            'memory_available': False,
+            'storage_info': {'storage_type': 'simple', 'active_sessions': len(sessions)},
+            'active_sessions': len(sessions),
+            'cleanup_available': False
+        })
+
+@app.route('/api/memory/cleanup', methods=['POST'])
+def memory_cleanup():
+    """API endpoint to cleanup expired sessions"""
+    if MEMORY_AVAILABLE and session_manager:
+        data = request.get_json() or {}
+        max_age_hours = data.get('max_age_hours', 24)
+        
+        cleaned_count = session_manager.cleanup_expired_sessions(max_age_hours)
+        
+        return jsonify({
+            'success': True,
+            'cleaned_sessions': cleaned_count,
+            'remaining_sessions': len(session_manager.sessions),
+            'max_age_hours': max_age_hours
+        })
+    else:
+        return jsonify({
+            'success': False,
+            'error': 'Advanced memory management not available',
+            'suggestion': 'Using simple in-memory storage'
+        }), 503
 
 @app.route('/sentiment')
 def sentiment_dashboard():
@@ -510,30 +618,66 @@ def handle_user_message(data):
         else:
             response = get_simple_response(message)
         
-        # Store in session (simple memory storage)
-        if session_id not in sessions:
-            sessions[session_id] = {'messages': [], 'sentiment_history': []}
-        
-        # Store message with sentiment data
-        message_data = {
-            'user': message,
-            'bot': response,
-            'timestamp': time.time()
-        }
-        
-        if sentiment_analysis and sentiment_analysis.get('sentiment'):
-            message_data['sentiment'] = sentiment_analysis['sentiment']['sentiment']
-            message_data['sentiment_confidence'] = max(sentiment_analysis['sentiment']['confidence_scores'].values())
-        
-        sessions[session_id]['messages'].append(message_data)
-        
-        # Track sentiment history
-        if sentiment_analysis and sentiment_analysis.get('sentiment'):
-            sessions[session_id].setdefault('sentiment_history', []).append({
-                'sentiment': sentiment_analysis['sentiment']['sentiment'],
-                'confidence': max(sentiment_analysis['sentiment']['confidence_scores'].values()),
+        # Store in session using proper session manager
+        if MEMORY_AVAILABLE and session_manager:
+            # Use advanced session management
+            session = session_manager.get_session(session_id)
+            
+            # Store message with sentiment data
+            message_data = {
+                'user': message,
+                'bot': response,
                 'timestamp': time.time()
-            })
+            }
+            
+            if sentiment_analysis and sentiment_analysis.get('sentiment'):
+                message_data['sentiment'] = sentiment_analysis['sentiment']['sentiment']
+                message_data['sentiment_confidence'] = max(sentiment_analysis['sentiment']['confidence_scores'].values())
+                
+                # Update user tone based on sentiment
+                session.user_tone = sentiment_analysis['sentiment']['sentiment'].lower()
+            
+            # Add to conversation history
+            session.conversation_history.append(message_data)
+            
+            # Track sentiment history
+            if sentiment_analysis and sentiment_analysis.get('sentiment'):
+                if not hasattr(session, 'sentiment_history'):
+                    session.sentiment_history = []
+                session.sentiment_history.append({
+                    'sentiment': sentiment_analysis['sentiment']['sentiment'],
+                    'confidence': max(sentiment_analysis['sentiment']['confidence_scores'].values()),
+                    'timestamp': time.time()
+                })
+            
+            # Update session
+            session_manager.update_session(session)
+            
+        else:
+            # Fallback to simple in-memory storage
+            if session_id not in sessions:
+                sessions[session_id] = {'messages': [], 'sentiment_history': []}
+            
+            # Store message with sentiment data
+            message_data = {
+                'user': message,
+                'bot': response,
+                'timestamp': time.time()
+            }
+            
+            if sentiment_analysis and sentiment_analysis.get('sentiment'):
+                message_data['sentiment'] = sentiment_analysis['sentiment']['sentiment']
+                message_data['sentiment_confidence'] = max(sentiment_analysis['sentiment']['confidence_scores'].values())
+            
+            sessions[session_id]['messages'].append(message_data)
+            
+            # Track sentiment history
+            if sentiment_analysis and sentiment_analysis.get('sentiment'):
+                sessions[session_id].setdefault('sentiment_history', []).append({
+                    'sentiment': sentiment_analysis['sentiment']['sentiment'],
+                    'confidence': max(sentiment_analysis['sentiment']['confidence_scores'].values()),
+                    'timestamp': time.time()
+                })
         
         # Prepare response data
         response_data = {
@@ -574,19 +718,41 @@ def get_sentiment_emoji(sentiment: str) -> str:
 @socketio.on('clear_session')
 def handle_clear_session():
     session_id = request.sid
-    if session_id in sessions:
-        del sessions[session_id]
+    
+    if MEMORY_AVAILABLE and session_manager:
+        # Use advanced session management
+        session_manager.clear_session(session_id)
+        print(f"✅ Session {session_id} cleared using SessionManager")
+    else:
+        # Fallback to simple storage
+        if session_id in sessions:
+            del sessions[session_id]
+        print(f"✅ Session {session_id} cleared from simple storage")
     
     emit('session_cleared', {
         'message': 'Session cleared successfully',
         'session_id': session_id,
-        'fresh_start': True
+        'fresh_start': True,
+        'storage_type': 'SessionManager' if MEMORY_AVAILABLE else 'Simple'
     })
 
 if __name__ == '__main__':
     print("🚀 Starting Simple AI Assistant...")
     print("🌐 Access at: http://localhost:5002")
     print("🔧 E-commerce interface at: http://localhost:5002/ecommerce")
+    
+    # Initialize memory system
+    if MEMORY_AVAILABLE and session_manager:
+        storage_info = session_manager.get_storage_info()
+        print(f"🧠 Memory system ready: {storage_info['storage_type']} storage")
+        print(f"📁 Storage path: {storage_info.get('storage_path', 'N/A')}")
+        
+        # Cleanup old sessions on startup
+        cleaned = session_manager.cleanup_expired_sessions(24)  # 24 hours
+        if cleaned > 0:
+            print(f"🧹 Cleaned up {cleaned} expired sessions")
+    else:
+        print("⚠️ Using simple in-memory session storage")
     
     # Initialize TTS engine
     if TTS_AVAILABLE:
