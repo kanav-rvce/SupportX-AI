@@ -235,7 +235,6 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 ## 🙏 **Acknowledgments**
 
 - **RVCE** - R.V. College of Engineering for the campus store concept
-- **Flask Team** - For the excellent web framework
 - **pyttsx3** - For Python 3.13 compatible TTS engine
 - **Vercel** - For seamless deployment platform
 
@@ -243,7 +242,7 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 - **Issues:** [GitHub Issues](https://github.com/yourusername/rvce-campus-store-ai/issues)
 - **Discussions:** [GitHub Discussions](https://github.com/yourusername/rvce-campus-store-ai/discussions)
-- **Email:** your.email@example.com
+- **Email:** kanav.rvce@gmail.com & thevarad.bidada70@gmail.com
 
 ---
 
