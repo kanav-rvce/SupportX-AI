@@ -103,7 +103,12 @@ class SimpleChatWidget {
 
     // TTS button
     this.elements.chatTtsBtn?.addEventListener("click", () => {
-      this.toggleTTS();
+      // If currently speaking, stop speech first
+      if (this.synthesis && this.synthesis.speaking) {
+        this.stopSpeech();
+      } else {
+        this.toggleTTS();
+      }
     });
 
     console.log("✅ Event listeners set up");
@@ -160,27 +165,45 @@ class SimpleChatWidget {
       this.synthesis = window.speechSynthesis;
       this.selectedVoice = null;
       
-      // Wait for voices to load
+      // Force refresh voices and wait longer for them to load
       const loadVoices = () => {
+        // Cancel any pending speech first
+        this.synthesis.cancel();
+        
         const voices = this.synthesis.getVoices();
         console.log("🎤 Available voices:", voices.length);
         
-        // Find the best female voice
-        this.selectedVoice = this.selectBestFemaleVoice(voices);
-        
-        if (this.selectedVoice) {
-          console.log("✅ Selected voice:", this.selectedVoice.name, "-", this.selectedVoice.lang);
+        if (voices.length > 0) {
+          // Find the best female voice
+          this.selectedVoice = this.selectBestFemaleVoice(voices);
+          
+          if (this.selectedVoice) {
+            console.log("✅ Selected voice:", this.selectedVoice.name, "-", this.selectedVoice.lang);
+          } else {
+            console.log("⚠️ No specific female voice found, using default");
+          }
         } else {
-          console.log("⚠️ No specific female voice found, using default");
+          console.log("⚠️ No voices loaded yet, will retry...");
+          // Retry after a longer delay
+          setTimeout(loadVoices, 1000);
+          return;
         }
       };
 
+      // Force voices to load by calling getVoices multiple times
+      this.synthesis.getVoices();
+      
       // Load voices immediately if available
       if (this.synthesis.getVoices().length > 0) {
         loadVoices();
       } else {
-        // Wait for voices to load
+        // Wait for voices to load with multiple attempts
         this.synthesis.addEventListener('voiceschanged', loadVoices);
+        
+        // Also try after delays
+        setTimeout(loadVoices, 500);
+        setTimeout(loadVoices, 1500);
+        setTimeout(loadVoices, 3000);
       }
       
       console.log("✅ Text-to-speech initialized");
@@ -196,11 +219,11 @@ class SimpleChatWidget {
   selectBestFemaleVoice(voices) {
     console.log("🎭 Selecting best female voice from", voices.length, "available voices");
     
-    // Priority list of preferred female voices (calm, pleasant)
+    // Priority list of preferred female voices - Karen prioritized per user request
     const preferredVoices = [
-      // English voices - prioritized by quality and calmness
+      // English voices - Karen moved to top priority
+      'Karen',              // macOS - pleasant Australian female voice (USER PREFERRED)
       'Samantha',           // macOS - very natural, calm female voice
-      'Karen',              // macOS - pleasant Australian female voice  
       'Veena',              // macOS - calm Indian English female voice
       'Fiona',              // macOS - Scottish female voice
       'Moira',              // macOS - Irish female voice
@@ -315,8 +338,29 @@ class SimpleChatWidget {
 
   toggleTTS() {
     this.ttsEnabled = !this.ttsEnabled;
+    
+    // If TTS is being disabled, stop any current speech
+    if (!this.ttsEnabled && this.synthesis) {
+      this.synthesis.cancel();
+      this.hideTTSStatus();
+      console.log("🔇 TTS disabled - stopped current speech");
+    }
+    
     this.updateTTSButton();
     console.log(`TTS ${this.ttsEnabled ? "enabled" : "disabled"}`);
+  }
+
+  stopSpeech() {
+    if (this.synthesis) {
+      this.synthesis.cancel();
+      this.hideTTSStatus();
+      console.log("🛑 Speech stopped manually");
+      
+      // Update button state after stopping
+      setTimeout(() => {
+        this.updateTTSButton();
+      }, 100);
+    }
   }
 
   updateVoiceButton() {
@@ -337,18 +381,53 @@ class SimpleChatWidget {
   updateTTSButton() {
     if (this.elements.chatTtsBtn) {
       const icon = this.elements.chatTtsBtn.querySelector('i');
+      const isSpeaking = this.synthesis && this.synthesis.speaking;
+      
       if (this.ttsEnabled) {
-        icon.className = 'fas fa-volume-up';
-        this.elements.chatTtsBtn.style.background = 'rgba(255, 255, 255, 0.1)';
-        this.elements.chatTtsBtn.title = this.selectedVoice ? 
-          `Voice: ${this.selectedVoice.name} (Click to disable)` : 
-          'Disable Voice';
+        if (isSpeaking) {
+          icon.className = 'fas fa-volume-up';
+          this.elements.chatTtsBtn.style.background = 'rgba(34, 197, 94, 0.2)';
+          this.elements.chatTtsBtn.style.color = '#22c55e';
+          this.elements.chatTtsBtn.title = this.selectedVoice ? 
+            `Speaking with ${this.selectedVoice.name} (Click to stop)` : 
+            'Speaking (Click to stop)';
+        } else {
+          icon.className = 'fas fa-volume-up';
+          this.elements.chatTtsBtn.style.background = 'rgba(255, 255, 255, 0.1)';
+          this.elements.chatTtsBtn.style.color = '#ffffff';
+          this.elements.chatTtsBtn.title = this.selectedVoice ? 
+            `Voice: ${this.selectedVoice.name} (Click to disable)` : 
+            'Voice enabled (Click to disable)';
+        }
       } else {
         icon.className = 'fas fa-volume-mute';
-        this.elements.chatTtsBtn.style.background = 'rgba(255, 255, 255, 0.3)';
-        this.elements.chatTtsBtn.title = 'Enable Voice';
+        this.elements.chatTtsBtn.style.background = 'rgba(239, 68, 68, 0.2)';
+        this.elements.chatTtsBtn.style.color = '#ef4444';
+        this.elements.chatTtsBtn.title = 'Voice disabled (Click to enable)';
       }
     }
+  }
+
+  // Add method to get current voice info
+  getCurrentVoiceInfo() {
+    if (!this.synthesis) return "Text-to-speech not supported";
+    
+    const info = {
+      selectedVoice: this.selectedVoice ? {
+        name: this.selectedVoice.name,
+        lang: this.selectedVoice.lang,
+        gender: this.guessVoiceGender(this.selectedVoice.name),
+        localService: this.selectedVoice.localService
+      } : "No specific voice selected (using system default)",
+      settings: {
+        rate: 0.95,
+        pitch: 1.1,
+        volume: 0.8
+      },
+      totalVoices: this.synthesis.getVoices().length
+    };
+    
+    return info;
   }
 
   // Add method to show available voices for debugging
@@ -359,8 +438,20 @@ class SimpleChatWidget {
     console.log("🎭 All available voices:");
     voices.forEach((voice, index) => {
       const gender = this.guessVoiceGender(voice.name);
-      console.log(`${index + 1}. ${voice.name} (${voice.lang}) - ${gender} - Local: ${voice.localService}`);
+      const isSelected = this.selectedVoice && voice.name === this.selectedVoice.name;
+      console.log(`${index + 1}. ${voice.name} (${voice.lang}) - ${gender} - Local: ${voice.localService} ${isSelected ? '⭐ SELECTED' : ''}`);
     });
+    
+    console.log("\n🎤 Current Voice Configuration:");
+    console.log(this.getCurrentVoiceInfo());
+  }
+
+  // Add method to test current voice
+  testCurrentVoice() {
+    const testMessage = "Hello! I'm SupportX AI with a calm female voice. How does this sound?";
+    console.log("🎤 Testing current voice...");
+    console.log("Voice info:", this.getCurrentVoiceInfo());
+    this.speakMessage(testMessage);
   }
 
   guessVoiceGender(voiceName) {
@@ -393,6 +484,21 @@ class SimpleChatWidget {
     if (!message || this.isSending) return;
 
     console.log("📤 Sending message:", message);
+
+    // Check for voice diagnostic commands first
+    const voiceDiagnosticResponse = this.handleVoiceDiagnostic(message);
+    if (voiceDiagnosticResponse) {
+      // Handle voice diagnostic locally
+      this.addMessage(message, "user");
+      this.elements.chatInput.value = "";
+      this.autoResizeTextarea();
+      
+      setTimeout(() => {
+        this.addMessage(voiceDiagnosticResponse, "bot");
+      }, 500);
+      
+      return;
+    }
 
     this.isSending = true;
     this.handleInputChange();
@@ -477,8 +583,8 @@ class SimpleChatWidget {
         console.log("🎭 Using voice:", this.selectedVoice.name);
       }
       
-      // Calm, pleasant voice settings for female voice
-      utterance.rate = 0.85;        // Slightly slower for calmness
+      // Calm, pleasant voice settings for female voice - speed increased per user request
+      utterance.rate = 0.95;        // Increased from 0.85 for faster, more natural pace
       utterance.pitch = 1.1;        // Slightly higher pitch for femininity
       utterance.volume = 0.8;       // Comfortable volume
       
@@ -495,16 +601,19 @@ class SimpleChatWidget {
         console.log("🔊 Speaking with", this.selectedVoice ? this.selectedVoice.name : "default voice");
         console.log("💬 Message:", processedMessage.substring(0, 50) + "...");
         this.showTTSStatus();
+        this.updateTTSButton(); // Update button to show speaking state
       };
 
       utterance.onend = () => {
         console.log("🔊 Speech ended");
         this.hideTTSStatus();
+        this.updateTTSButton(); // Update button to show idle state
       };
 
       utterance.onerror = (event) => {
         console.error("🔊 Speech error:", event.error);
         this.hideTTSStatus();
+        this.updateTTSButton(); // Update button on error
       };
 
       // Add a small delay to ensure voice is properly set
@@ -651,6 +760,41 @@ class SimpleChatWidget {
     }, 2000);
   }
 
+  // Add voice diagnostic command
+  handleVoiceDiagnostic(message) {
+    const messageLower = message.toLowerCase();
+    
+    if (messageLower.includes('voice info') || messageLower.includes('current voice') || messageLower.includes('which voice')) {
+      const voiceInfo = this.getCurrentVoiceInfo();
+      let response = "🎤 **Current Voice Configuration:**\n\n";
+      
+      if (voiceInfo.selectedVoice && typeof voiceInfo.selectedVoice === 'object') {
+        response += `**Selected Voice:** ${voiceInfo.selectedVoice.name}\n`;
+        response += `**Language:** ${voiceInfo.selectedVoice.lang}\n`;
+        response += `**Gender:** ${voiceInfo.selectedVoice.gender}\n`;
+        response += `**Local Service:** ${voiceInfo.selectedVoice.localService ? 'Yes' : 'No'}\n\n`;
+      } else {
+        response += `**Selected Voice:** ${voiceInfo.selectedVoice}\n\n`;
+      }
+      
+      response += `**Voice Settings:**\n`;
+      response += `• Speed (Rate): ${voiceInfo.settings.rate} (0.95 = natural pace with slight Australian accent)\n`;
+      response += `• Pitch: ${voiceInfo.settings.pitch} (1.1 = slightly higher for femininity)\n`;
+      response += `• Volume: ${voiceInfo.settings.volume} (0.8 = comfortable level)\n\n`;
+      response += `**Total Available Voices:** ${voiceInfo.totalVoices}\n\n`;
+      response += `💡 **Want to test the voice?** Type "test voice" to hear a sample!`;
+      
+      return response;
+    }
+    
+    if (messageLower.includes('test voice') || messageLower.includes('voice test')) {
+      this.testCurrentVoice();
+      return "🎤 **Voice Test Started!** You should hear me speaking now with Karen's Australian accent at a natural pace.\n\n**Current Settings:**\n• Speed: 0.95 (natural pace)\n• Pitch: 1.1 (feminine tone)\n• Volume: 0.8 (comfortable level)\n• Preferred Voice: Karen (Australian accent)\n\nHow does it sound? Let me know if you'd like any adjustments!";
+    }
+    
+    return null;
+  }
+
   updateConnectionStatus(connected) {
     const statusIndicator = document.querySelector('.status-indicator');
     const statusLabel = document.querySelector('.status-label');
@@ -670,7 +814,47 @@ class SimpleChatWidget {
 // Initialize when DOM is loaded
 document.addEventListener("DOMContentLoaded", () => {
   console.log("🌐 DOM loaded, initializing chat widget...");
-  new SimpleChatWidget();
+  window.chatWidget = new SimpleChatWidget();
+  
+  // Add global debug functions for voice testing
+  window.testVoice = () => {
+    if (window.chatWidget) {
+      window.chatWidget.testCurrentVoice();
+    } else {
+      console.log("Chat widget not initialized");
+    }
+  };
+  
+  window.stopVoice = () => {
+    if (window.chatWidget && window.chatWidget.synthesis) {
+      window.chatWidget.synthesis.cancel();
+      console.log("🛑 Voice stopped via console command");
+    } else {
+      console.log("Speech synthesis not available");
+    }
+  };
+  
+  window.showVoices = () => {
+    if (window.chatWidget) {
+      window.chatWidget.showAvailableVoices();
+    } else {
+      console.log("Chat widget not initialized");
+    }
+  };
+  
+  window.getVoiceInfo = () => {
+    if (window.chatWidget) {
+      console.log(window.chatWidget.getCurrentVoiceInfo());
+    } else {
+      console.log("Chat widget not initialized");
+    }
+  };
+  
+  console.log("🎤 Voice debug commands available:");
+  console.log("  testVoice() - Test current voice");
+  console.log("  stopVoice() - Stop current speech");
+  console.log("  showVoices() - Show all available voices");
+  console.log("  getVoiceInfo() - Get current voice configuration");
 });
 
 // Health check function

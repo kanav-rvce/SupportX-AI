@@ -56,10 +56,14 @@ class LocalSentimentAnalyzer:
             ]
         }
         
-        # Neutral patterns
+        # Neutral patterns (questions and help requests)
         self.neutral_patterns = [
-            'order', 'track', 'status', 'when', 'where', 'how', 'what', 'can you',
-            'please', 'need', 'want', 'looking for', 'information', 'details'
+            'can you help', 'could you help', 'please help', 'need help',
+            'how do i', 'how can i', 'what is', 'where is', 'when will',
+            'order status', 'track order', 'check order', 'my order',
+            'customer service', 'support', 'assistance', 'information',
+            'details about', 'tell me about', 'explain', 'clarify',
+            'question about', 'inquiry', 'wondering', 'curious'
         ]
         
         # Escalation triggers (very negative)
@@ -84,40 +88,56 @@ class LocalSentimentAnalyzer:
         
         text_lower = text.lower().strip()
         
-        # Count positive and negative indicators
-        strong_positive_score = self._count_patterns(text_lower, self.positive_patterns['strong_positive']) * 2
-        positive_score = self._count_patterns(text_lower, self.positive_patterns['positive'])
-        strong_negative_score = self._count_patterns(text_lower, self.negative_patterns['strong_negative']) * 2
-        negative_score = self._count_patterns(text_lower, self.negative_patterns['negative'])
+        # Check for neutral patterns first (help requests, questions)
+        neutral_score = self._count_patterns(text_lower, self.neutral_patterns)
         
-        total_positive = strong_positive_score + positive_score
-        total_negative = strong_negative_score + negative_score
+        # If it's clearly a help request or question, lean towards neutral
+        if neutral_score > 0:
+            # Still check for strong negative language in help requests
+            strong_negative_score = self._count_patterns(text_lower, self.negative_patterns['strong_negative'])
+            if strong_negative_score > 0:
+                # It's a frustrated help request
+                sentiment = 'NEGATIVE'
+                confidence = min(0.8, 0.6 + (strong_negative_score * 0.1))
+            else:
+                # It's a polite help request
+                sentiment = 'NEUTRAL'
+                confidence = 0.8
+        else:
+            # Count positive and negative indicators
+            strong_positive_score = self._count_patterns(text_lower, self.positive_patterns['strong_positive']) * 2
+            positive_score = self._count_patterns(text_lower, self.positive_patterns['positive'])
+            strong_negative_score = self._count_patterns(text_lower, self.negative_patterns['strong_negative']) * 2
+            negative_score = self._count_patterns(text_lower, self.negative_patterns['negative'])
+            
+            total_positive = strong_positive_score + positive_score
+            total_negative = strong_negative_score + negative_score
+            
+            # Determine dominant sentiment
+            if total_positive > total_negative and total_positive > 0:
+                if strong_positive_score > 0:
+                    sentiment = 'POSITIVE'
+                    confidence = min(0.9, 0.6 + (total_positive * 0.1))
+                else:
+                    sentiment = 'POSITIVE'
+                    confidence = min(0.8, 0.5 + (total_positive * 0.1))
+            elif total_negative > total_positive and total_negative > 0:
+                if strong_negative_score > 0:
+                    sentiment = 'NEGATIVE'
+                    confidence = min(0.95, 0.7 + (total_negative * 0.1))
+                else:
+                    sentiment = 'NEGATIVE'
+                    confidence = min(0.8, 0.5 + (total_negative * 0.1))
+            elif total_positive > 0 and total_negative > 0:
+                sentiment = 'MIXED'
+                confidence = 0.6
+            else:
+                sentiment = 'NEUTRAL'
+                confidence = 0.7
         
         # Check for escalation triggers
         escalation_score = self._count_patterns(text_lower, self.escalation_triggers)
-        should_escalate = escalation_score > 0 or strong_negative_score > 1
-        
-        # Determine dominant sentiment
-        if total_positive > total_negative and total_positive > 0:
-            if strong_positive_score > 0:
-                sentiment = 'POSITIVE'
-                confidence = min(0.9, 0.6 + (total_positive * 0.1))
-            else:
-                sentiment = 'POSITIVE'
-                confidence = min(0.8, 0.5 + (total_positive * 0.1))
-        elif total_negative > total_positive and total_negative > 0:
-            if strong_negative_score > 0 or escalation_score > 0:
-                sentiment = 'NEGATIVE'
-                confidence = min(0.95, 0.7 + (total_negative * 0.1))
-            else:
-                sentiment = 'NEGATIVE'
-                confidence = min(0.8, 0.5 + (total_negative * 0.1))
-        elif total_positive > 0 and total_negative > 0:
-            sentiment = 'MIXED'
-            confidence = 0.6
-        else:
-            sentiment = 'NEUTRAL'
-            confidence = 0.7
+        should_escalate = escalation_score > 0 or (sentiment == 'NEGATIVE' and confidence > 0.8)
         
         # Create confidence scores
         if sentiment == 'POSITIVE':

@@ -1,6 +1,6 @@
 """
 Text-to-Speech Engine for Chatbot
-Uses Coqui TTS for natural voice generation
+Uses pyttsx3 for cross-platform voice generation (Python 3.13 compatible)
 """
 
 import os
@@ -10,53 +10,89 @@ from pathlib import Path
 from typing import Optional
 import uuid
 
-# Global TTS model instance (loaded once at startup)
-_tts_model = None
-_model_loaded = False
-_model_lock = threading.Lock()
+# Global TTS engine instance (loaded once at startup)
+_tts_engine = None
+_engine_loaded = False
+_engine_lock = threading.Lock()
 
 def initialize_tts():
     """
-    Initialize TTS model once at application startup.
+    Initialize TTS engine once at application startup.
     CRITICAL: This should be called only once when the app starts.
     """
-    global _tts_model, _model_loaded
+    global _tts_engine, _engine_loaded
     
-    if _model_loaded:
+    if _engine_loaded:
         print("✅ TTS already initialized")
         return True
     
     try:
         print("🎤 Initializing TTS engine...")
         
-        # Try to import TTS
+        # Try to import pyttsx3
         try:
-            from TTS.api import TTS
+            import pyttsx3
         except ImportError:
-            print("❌ TTS not installed or incompatible with Python version")
-            print("💡 TTS requires Python 3.9-3.11. Running in text-only mode.")
+            print("❌ pyttsx3 not installed")
+            print("💡 Install with: pip install pyttsx3")
             return False
         
-        with _model_lock:
-            if not _model_loaded:  # Double-check inside lock
-                # Initialize TTS model (recommended model from requirements)
-                model_name = "tts_models/en/ljspeech/tacotron2-DDC"
-                print(f"📥 Loading TTS model: {model_name}")
+        with _engine_lock:
+            if not _engine_loaded:  # Double-check inside lock
+                # Initialize pyttsx3 engine
+                print("📥 Loading pyttsx3 TTS engine...")
                 
-                _tts_model = TTS(model_name=model_name)
-                _model_loaded = True
+                _tts_engine = pyttsx3.init()
                 
+                # Configure voice settings for better quality
+                voices = _tts_engine.getProperty('voices')
+                
+                # Try to find a female voice (prioritize calm, natural voices)
+                female_voice = None
+                preferred_voices = ['samantha', 'karen', 'zira', 'hazel', 'victoria']
+                
+                for voice in voices:
+                    voice_name = voice.name.lower()
+                    # Check for preferred female voices
+                    for preferred in preferred_voices:
+                        if preferred in voice_name:
+                            female_voice = voice
+                            break
+                    if female_voice:
+                        break
+                
+                # If no preferred voice found, try to find any female voice
+                if not female_voice:
+                    for voice in voices:
+                        if 'female' in voice.name.lower() or voice.gender == 'female':
+                            female_voice = voice
+                            break
+                
+                # Set voice (female if available, otherwise default)
+                if female_voice:
+                    _tts_engine.setProperty('voice', female_voice.id)
+                    print(f"🎤 Using voice: {female_voice.name}")
+                else:
+                    print("🎤 Using default system voice")
+                
+                # Set speech rate (words per minute) - slower for clarity
+                _tts_engine.setProperty('rate', 180)  # Default is usually 200
+                
+                # Set volume (0.0 to 1.0)
+                _tts_engine.setProperty('volume', 0.8)
+                
+                _engine_loaded = True
                 print("✅ TTS engine initialized successfully")
                 return True
         
     except Exception as e:
         print(f"❌ Failed to initialize TTS: {e}")
-        print("💡 TTS requires Python 3.9-3.11. Running in text-only mode.")
+        print("💡 Running in text-only mode.")
         return False
 
 def is_tts_available() -> bool:
     """Check if TTS is available and initialized"""
-    return _model_loaded and _tts_model is not None
+    return _engine_loaded and _tts_engine is not None
 
 def should_speak_text(text: str) -> bool:
     """
@@ -115,14 +151,14 @@ def clean_text_for_speech(text: str) -> str:
 
 def speak(text: str, output_path: Optional[str] = None) -> Optional[str]:
     """
-    Generate speech from text using the pre-loaded TTS model.
+    Generate speech from text using the pre-loaded TTS engine.
     
     Args:
         text: Text to convert to speech
-        output_path: Optional path to save audio file
+        output_path: Optional path to save audio file (pyttsx3 doesn't support file output directly)
         
     Returns:
-        Path to generated audio file, or None if failed
+        Success status message, or None if failed
     """
     if not is_tts_available():
         print("⚠️ TTS not available")
@@ -138,24 +174,15 @@ def speak(text: str, output_path: Optional[str] = None) -> Optional[str]:
         if not clean_text:
             return None
         
-        # Generate unique filename if not provided
-        if output_path is None:
-            audio_dir = Path("static/audio")
-            audio_dir.mkdir(parents=True, exist_ok=True)
-            
-            # Use timestamp + UUID for unique filename
-            timestamp = int(time.time())
-            unique_id = str(uuid.uuid4())[:8]
-            output_path = audio_dir / f"speech_{timestamp}_{unique_id}.wav"
+        print(f"🎤 Speaking: '{clean_text[:50]}...'")
         
-        print(f"🎤 Generating speech: '{clean_text[:50]}...'")
+        # Generate speech using pyttsx3 (plays directly, doesn't save to file)
+        with _engine_lock:
+            _tts_engine.say(clean_text)
+            _tts_engine.runAndWait()
         
-        # Generate speech using the pre-loaded model
-        with _model_lock:
-            _tts_model.tts_to_file(text=clean_text, file_path=str(output_path))
-        
-        print(f"✅ Speech generated: {output_path}")
-        return str(output_path)
+        print("✅ Speech completed")
+        return "Speech completed successfully"
         
     except Exception as e:
         print(f"❌ Speech generation failed: {e}")
@@ -174,9 +201,9 @@ def speak_async(text: str, callback=None) -> threading.Thread:
     """
     def _async_speak():
         try:
-            audio_path = speak(text)
-            if callback and audio_path:
-                callback(audio_path)
+            result = speak(text)
+            if callback and result:
+                callback(result)
         except Exception as e:
             print(f"❌ Async speech generation failed: {e}")
     
@@ -184,9 +211,63 @@ def speak_async(text: str, callback=None) -> threading.Thread:
     thread.start()
     return thread
 
+def get_available_voices():
+    """
+    Get list of available voices on the system.
+    """
+    if not is_tts_available():
+        return []
+    
+    try:
+        with _engine_lock:
+            voices = _tts_engine.getProperty('voices')
+            voice_list = []
+            for voice in voices:
+                voice_info = {
+                    'id': voice.id,
+                    'name': voice.name,
+                    'languages': getattr(voice, 'languages', []),
+                    'gender': getattr(voice, 'gender', 'unknown'),
+                    'age': getattr(voice, 'age', 'unknown')
+                }
+                voice_list.append(voice_info)
+            return voice_list
+    except Exception as e:
+        print(f"❌ Error getting voices: {e}")
+        return []
+
+def set_voice_properties(rate: int = 180, volume: float = 0.8, voice_id: str = None):
+    """
+    Set TTS engine properties.
+    
+    Args:
+        rate: Speech rate (words per minute)
+        volume: Volume level (0.0 to 1.0)
+        voice_id: Specific voice ID to use
+    """
+    if not is_tts_available():
+        return False
+    
+    try:
+        with _engine_lock:
+            if rate:
+                _tts_engine.setProperty('rate', rate)
+            if volume is not None:
+                _tts_engine.setProperty('volume', volume)
+            if voice_id:
+                _tts_engine.setProperty('voice', voice_id)
+        
+        print(f"✅ Voice properties updated: rate={rate}, volume={volume}")
+        return True
+        
+    except Exception as e:
+        print(f"❌ Error setting voice properties: {e}")
+        return False
+
 def cleanup_old_audio_files(max_age_minutes: int = 30):
     """
     Clean up old audio files to prevent disk space issues.
+    Note: pyttsx3 doesn't create audio files, so this is mainly for compatibility.
     
     Args:
         max_age_minutes: Delete files older than this many minutes
@@ -223,15 +304,65 @@ def test_tts():
         return False
     
     test_text = "Hello! I can help you with orders, returns, and billing issues."
-    audio_path = speak(test_text)
+    result = speak(test_text)
     
-    if audio_path:
-        print(f"✅ TTS test successful: {audio_path}")
+    if result:
+        print(f"✅ TTS test successful")
         return True
     else:
         print("❌ TTS test failed")
         return False
 
+def get_voice_info():
+    """Get current voice information"""
+    if not is_tts_available():
+        return {"status": "TTS not available"}
+    
+    try:
+        with _engine_lock:
+            current_voice = _tts_engine.getProperty('voice')
+            rate = _tts_engine.getProperty('rate')
+            volume = _tts_engine.getProperty('volume')
+            
+            # Find voice details
+            voices = _tts_engine.getProperty('voices')
+            voice_name = "Unknown"
+            for voice in voices:
+                if voice.id == current_voice:
+                    voice_name = voice.name
+                    break
+            
+            return {
+                "status": "Available",
+                "voice_name": voice_name,
+                "voice_id": current_voice,
+                "rate": rate,
+                "volume": volume,
+                "total_voices": len(voices)
+            }
+    except Exception as e:
+        return {"status": f"Error: {e}"}
+
 if __name__ == "__main__":
     # Test TTS when run directly
-    test_tts()
+    print("🧪 Testing TTS Engine...")
+    
+    # Initialize
+    if initialize_tts():
+        print("\n📊 Voice Information:")
+        info = get_voice_info()
+        for key, value in info.items():
+            print(f"  {key}: {value}")
+        
+        print("\n🎤 Available Voices:")
+        voices = get_available_voices()
+        for i, voice in enumerate(voices[:5], 1):  # Show first 5 voices
+            print(f"  {i}. {voice['name']} ({voice.get('gender', 'unknown')})")
+        
+        print(f"\n📝 Total voices available: {len(voices)}")
+        
+        # Test speech
+        print("\n🗣️ Testing speech...")
+        test_tts()
+    else:
+        print("❌ TTS not available")

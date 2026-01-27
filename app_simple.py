@@ -8,6 +8,25 @@ from dotenv import load_dotenv
 # Load environment variables
 load_dotenv()
 
+# Import TTS engine
+try:
+    from tts_engine import initialize_tts, is_tts_available, speak_async, get_voice_info
+    TTS_AVAILABLE = True
+    print("✅ TTS engine imported successfully")
+except ImportError as e:
+    print(f"⚠️ TTS engine not available: {e}")
+    TTS_AVAILABLE = False
+    
+    # Fallback functions
+    def initialize_tts():
+        return False
+    def is_tts_available():
+        return False
+    def speak_async(text, callback=None):
+        return None
+    def get_voice_info():
+        return {"status": "Not available"}
+
 # Import sentiment analysis - prioritize local analysis
 try:
     from services.local_sentiment import analyze_local_sentiment
@@ -233,9 +252,9 @@ def get_simple_response(message):
             return f"❌ Sorry, I couldn't find order {order_id} in our RVCE campus store records.\n\n💡 **Please check the order ID and try again.**\n\n📋 **Valid order ID examples:**\n• ORD54582 (Groceries - In Transit)\n• ORD63640 (Shoes - Delivered)\n• ORD90495 (Burger - Delivered)\n• ORD82776 (Burger - Returned)\n\n🔍 **Tip:** Order IDs are usually in your email confirmation. Make sure to include 'ORD' before the numbers!"
     
     # Order tracking (general) - improved patterns
-    if any(word in message_lower for word in ['order', 'track', 'status']) and not order_ids:
+    if any(word in message_lower for word in ['order', 'track', 'status']) and not order_ids and not any(word in message_lower for word in ['return', 'refund', 'cancel']):
         # Check for common variations
-        if any(phrase in message_lower for phrase in ['order status', 'track order', 'order number', 'my order']):
+        if any(phrase in message_lower for phrase in ['order status', 'track order', 'order number', 'where is my order', 'check my order']):
             return "📦 **Order Tracking Help:**\n\nI can help you track your RVCE campus store order! Please provide your order ID in one of these formats:\n\n💡 **Examples:**\n• 'Track ORD54582'\n• 'Status of ORD63640'\n• 'Order ORD90495 status'\n• 'Where is my order ORD82776?'\n\n🔍 **Find your order ID:** Check your email confirmation - it starts with 'ORD' followed by numbers.\n\n📋 **Try a sample:** Type 'Track ORD54582' to see how it works!"
         else:
             return "📦 **Order Tracking:**\n\nI can help you track your RVCE campus store order! Please provide your order ID (like ORD12345) and I'll look it up for you.\n\n💡 **Examples:**\n• 'Track order ORD54582'\n• 'Status of ORD63640'\n\n🔍 **Tip:** Your order ID is in your email confirmation!"
@@ -244,10 +263,24 @@ def get_simple_response(message):
     if any(word in message_lower for word in ['customer', 'details', 'info']) and not customer_ids:
         return "I can help you find customer details! Please provide the customer ID (like CUST0001) and I'll look it up for you.\n\nExample: 'Details of CUST0001' or 'Customer info CUST0002'"
     
-    # Returns and refunds
-    if any(word in message_lower for word in ['return', 'refund', 'cancel']):
-        return "I understand you'd like to return or cancel an item from your RVCE campus store purchase. I can help you with that! Please provide your order ID so I can assist you with the return process."
+    # Product-specific help responses (SPECIFIC PATTERNS FIRST)
+    # TV/Smart TV issues (check first to avoid conflicts)
+    if any(word in message_lower for word in ['tv', 'smart tv', 'lg', 'peripheral', 'compatibility', 'television', 'tv setup']):
+        return "📺 **Smart TV Setup Help:**\n\n1️⃣ **Network check** - Ensure all devices are on the same WiFi network\n2️⃣ **Update firmware** - Update your TV's firmware to latest version\n3️⃣ **Restart devices** - Restart both TV and connected devices\n4️⃣ **Try different ports** - Use different HDMI ports if using wired connections\n5️⃣ **Check interference** - Look for interference from other wireless devices\n\n🔧 Still having issues? Our tech support team can help!"
     
+    # GoPro/Camera setup issues
+    if any(word in message_lower for word in ['gopro', 'camera', 'hero', 'how does gopro work', 'gopro works']) or ('setup' in message_lower and any(word in message_lower for word in ['gopro', 'camera'])):
+        return "🎥 **GoPro Setup Help:**\n\n1️⃣ **Charge the device** - Ensure your GoPro is fully charged\n2️⃣ **Download GoPro app** - Get the latest GoPro app on your phone\n3️⃣ **Enable connectivity** - Turn on Bluetooth and WiFi on your phone\n4️⃣ **Follow pairing** - Use the in-app pairing instructions\n5️⃣ **Troubleshooting** - If issues persist, reset the camera by holding the mode button for 10 seconds\n\n📱 Need more help? Check the GoPro support section in our app!"
+    
+    # Dell/Laptop power issues (SPECIFIC - before general electronics)
+    if any(word in message_lower for word in ['dell', 'xps', 'laptop not working', 'won\'t turn on', 'power', 'charging']) or ('laptop' in message_lower and any(word in message_lower for word in ['not working', 'broken', 'problem', 'issue', 'power'])):
+        return "💻 **Dell XPS/Laptop Power Issues:**\n\n1️⃣ **Try different outlet** - Test with a different power outlet\n2️⃣ **Battery reset** - Remove battery, hold power button for 15 seconds, reconnect\n3️⃣ **Check power adapter** - Ensure the power adapter LED is lit\n4️⃣ **AC only test** - Try powering on without battery (AC adapter only)\n5️⃣ **Original charger** - Make sure you're using the original Dell adapter\n\n⚡ Need a replacement charger? Check our electronics section!"
+    
+    # Microsoft Office/Software issues
+    if any(word in message_lower for word in ['microsoft', 'office', 'account', 'subscription', 'word', 'excel', 'powerpoint']):
+        return "🏢 **Microsoft Office Help:**\n\n1️⃣ **Sign out and in** - Try signing out and back into your account\n2️⃣ **Clear cache** - Clear your browser cache and cookies\n3️⃣ **Account recovery** - Use Microsoft Account recovery tool\n4️⃣ **Check subscription** - Verify subscription status in Microsoft account dashboard\n5️⃣ **Contact Microsoft** - For billing issues, contact Microsoft support directly\n\n📚 Need Office for students? Check our software section for student discounts!"
+    
+    # GENERAL PATTERNS (after specific ones)
     # Billing issues
     if any(word in message_lower for word in ['billing', 'payment', 'charge', 'money']):
         return "I can help with billing questions for your RVCE campus store purchases! Please let me know what specific billing issue you're experiencing, and I'll do my best to assist you."
@@ -260,8 +293,8 @@ def get_simple_response(message):
     if any(word in message_lower for word in ['book', 'textbook', 'notes', 'study']):
         return "Looking for textbooks or study materials? Our RVCE campus store has a wide selection of engineering textbooks, reference books, and study guides. What subject or book are you looking for?"
     
-    # Electronics
-    if any(word in message_lower for word in ['laptop', 'phone', 'electronics', 'gadget']):
+    # Electronics (GENERAL - after specific laptop issues)
+    if any(word in message_lower for word in ['phone', 'electronics', 'gadget']) and 'laptop' not in message_lower:
         return "We have great deals on electronics for RVCE students! From laptops and smartphones to calculators and accessories. Are you looking for something specific?"
     
     # Student discounts
@@ -272,22 +305,13 @@ def get_simple_response(message):
     if any(word in message_lower for word in ['lab coat', 'id card', 'uniform', 'supplies']):
         return "We stock all RVCE campus essentials including lab coats, ID card holders, uniforms, and laboratory supplies. What specific items do you need?"
     
-    # Product-specific help responses
-    # TV/Smart TV issues (check first to avoid conflicts)
-    if any(word in message_lower for word in ['tv', 'smart tv', 'lg', 'peripheral', 'compatibility', 'television', 'tv setup']):
-        return "📺 **Smart TV Setup Help:**\n\n1️⃣ **Network check** - Ensure all devices are on the same WiFi network\n2️⃣ **Update firmware** - Update your TV's firmware to latest version\n3️⃣ **Restart devices** - Restart both TV and connected devices\n4️⃣ **Try different ports** - Use different HDMI ports if using wired connections\n5️⃣ **Check interference** - Look for interference from other wireless devices\n\n🔧 Still having issues? Our tech support team can help!"
+    # General returns and refunds (after specific return requests)
+    if any(word in message_lower for word in ['return', 'refund', 'cancel']) and 'my order' not in message_lower:
+        return "I understand you'd like to return or cancel an item from your RVCE campus store purchase. I can help you with that! Please provide your order ID so I can assist you with the return process."
     
-    # GoPro/Camera setup issues
-    if any(word in message_lower for word in ['gopro', 'camera', 'hero', 'how does gopro work', 'gopro works']) or ('setup' in message_lower and any(word in message_lower for word in ['gopro', 'camera'])):
-        return "🎥 **GoPro Setup Help:**\n\n1️⃣ **Charge the device** - Ensure your GoPro is fully charged\n2️⃣ **Download GoPro app** - Get the latest GoPro app on your phone\n3️⃣ **Enable connectivity** - Turn on Bluetooth and WiFi on your phone\n4️⃣ **Follow pairing** - Use the in-app pairing instructions\n5️⃣ **Troubleshooting** - If issues persist, reset the camera by holding the mode button for 10 seconds\n\n📱 Need more help? Check the GoPro support section in our app!"
-    
-    # Dell/Laptop power issues
-    if any(word in message_lower for word in ['dell', 'xps', 'laptop', 'won\'t turn on', 'power', 'charging', 'laptop not working']):
-        return "💻 **Dell XPS/Laptop Power Issues:**\n\n1️⃣ **Try different outlet** - Test with a different power outlet\n2️⃣ **Battery reset** - Remove battery, hold power button for 15 seconds, reconnect\n3️⃣ **Check power adapter** - Ensure the power adapter LED is lit\n4️⃣ **AC only test** - Try powering on without battery (AC adapter only)\n5️⃣ **Original charger** - Make sure you're using the original Dell adapter\n\n⚡ Need a replacement charger? Check our electronics section!"
-    
-    # Microsoft Office/Software issues
-    if any(word in message_lower for word in ['microsoft', 'office', 'account', 'subscription', 'word', 'excel', 'powerpoint']):
-        return "🏢 **Microsoft Office Help:**\n\n1️⃣ **Sign out and in** - Try signing out and back into your account\n2️⃣ **Clear cache** - Clear your browser cache and cookies\n3️⃣ **Account recovery** - Use Microsoft Account recovery tool\n4️⃣ **Check subscription** - Verify subscription status in Microsoft account dashboard\n5️⃣ **Contact Microsoft** - For billing issues, contact Microsoft support directly\n\n📚 Need Office for students? Check our software section for student discounts!"
+    # Returns and refunds (SPECIFIC - before general order tracking)
+    if any(phrase in message_lower for phrase in ['return my order', 'refund my order', 'cancel my order', 'want to return', 'need refund']):
+        return "↩️ **Return Process:**\n\nI understand you'd like to return or cancel an item from your RVCE campus store purchase. I can help you with that!\n\n**To process your return:**\n1️⃣ **Provide your order ID** (like ORD12345)\n2️⃣ **Tell me the reason** for the return\n3️⃣ **I'll check eligibility** and process your request\n\n📋 **Return Policy:** 30 days for most items, 7 days for electronics\n💰 **Refunds:** Processed within 3-5 business days\n\nWhat's your order ID?"
     
     # General technical issues
     if any(word in message_lower for word in ['device not working', 'hardware failure', 'software crash', 'system error', 'technical problem']):
@@ -360,6 +384,47 @@ def debug():
 def sentiment_status():
     """API endpoint to check sentiment analysis status"""
     return jsonify(get_sentiment_status())
+
+@app.route('/api/tts/status')
+def tts_status():
+    """API endpoint to check TTS status"""
+    return jsonify({
+        'available': is_tts_available(),
+        'voice_info': get_voice_info() if is_tts_available() else None,
+        'service': 'pyttsx3' if TTS_AVAILABLE else 'Not available'
+    })
+
+@app.route('/api/tts/speak', methods=['POST'])
+def tts_speak():
+    """API endpoint to generate speech"""
+    try:
+        data = request.get_json()
+        text = data.get('text', '').strip()
+        
+        if not text:
+            return jsonify({'error': 'Text is required'}), 400
+        
+        if not is_tts_available():
+            return jsonify({'error': 'TTS not available'}), 503
+        
+        # Generate speech asynchronously
+        def speech_callback(result):
+            print(f"🎤 Speech completed: {result}")
+        
+        thread = speak_async(text, speech_callback)
+        
+        if thread:
+            return jsonify({
+                'status': 'success',
+                'message': 'Speech generation started',
+                'text': text[:50] + '...' if len(text) > 50 else text
+            })
+        else:
+            return jsonify({'error': 'Speech generation failed'}), 500
+        
+    except Exception as e:
+        print(f"❌ TTS API error: {e}")
+        return jsonify({'error': 'TTS processing failed'}), 500
 
 @app.route('/api/session/<session_id>/sentiment')
 def session_sentiment(session_id):
@@ -522,5 +587,16 @@ if __name__ == '__main__':
     print("🚀 Starting Simple AI Assistant...")
     print("🌐 Access at: http://localhost:5002")
     print("🔧 E-commerce interface at: http://localhost:5002/ecommerce")
+    
+    # Initialize TTS engine
+    if TTS_AVAILABLE:
+        print("🎤 Initializing TTS engine...")
+        if initialize_tts():
+            voice_info = get_voice_info()
+            print(f"✅ TTS ready: {voice_info.get('voice_name', 'Default voice')}")
+        else:
+            print("⚠️ TTS initialization failed - running without voice")
+    else:
+        print("⚠️ TTS not available - running in text-only mode")
     
     socketio.run(app, debug=True, host='0.0.0.0', port=5002)
