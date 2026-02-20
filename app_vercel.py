@@ -1,6 +1,8 @@
 """
 Vercel-optimized Flask application for RVCE Campus Store
 Optimized for serverless deployment with API routes
+Version: 2.0 - Professional UI Update
+Last Updated: 2026-02-20
 """
 
 from flask import Flask, render_template, request, jsonify
@@ -227,7 +229,11 @@ def get_simple_response(message):
 # Routes
 @app.route('/')
 def index():
-    return render_template('ecommerce_simple.html')
+    response = app.make_response(render_template('ecommerce_simple.html'))
+    response.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate'
+    response.headers['Pragma'] = 'no-cache'
+    response.headers['Expires'] = '0'
+    return response
 
 @app.route('/health')
 def health_check():
