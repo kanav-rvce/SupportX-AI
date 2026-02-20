@@ -344,10 +344,28 @@ class SimpleChatWidget {
       this.synthesis.cancel();
       this.hideTTSStatus();
       console.log("🔇 TTS disabled - stopped current speech");
+    } else if (this.ttsEnabled) {
+      // When re-enabling TTS, ensure synthesis is ready
+      if (this.synthesis) {
+        // Cancel any pending utterances to start fresh
+        this.synthesis.cancel();
+        console.log("🔊 TTS enabled - ready to speak");
+        
+        // Show a brief notification that voice is enabled
+        this.showNotification("Voice enabled", "success");
+      } else {
+        // If synthesis is not available, try to reinitialize
+        console.warn("⚠️ Speech synthesis not available, attempting to reinitialize...");
+        this.synthesis = window.speechSynthesis;
+        if (!this.synthesis) {
+          this.ttsEnabled = false;
+          this.showNotification("Voice not available in this browser", "error");
+        }
+      }
     }
     
     this.updateTTSButton();
-    console.log(`TTS ${this.ttsEnabled ? "enabled" : "disabled"}`);
+    console.log(`TTS ${this.ttsEnabled ? "enabled ✅" : "disabled ❌"}`);
   }
 
   stopSpeech() {
@@ -558,7 +576,16 @@ class SimpleChatWidget {
   }
 
   speakMessage(message) {
-    if (!this.ttsEnabled || !this.synthesis) return;
+    // Check if TTS is enabled and synthesis is available
+    if (!this.ttsEnabled) {
+      console.log("🔇 TTS is disabled, skipping speech");
+      return;
+    }
+    
+    if (!this.synthesis) {
+      console.warn("⚠️ Speech synthesis not available");
+      return;
+    }
 
     // Stop any current speech
     this.synthesis.cancel();
@@ -614,11 +641,23 @@ class SimpleChatWidget {
         console.error("🔊 Speech error:", event.error);
         this.hideTTSStatus();
         this.updateTTSButton(); // Update button on error
+        
+        // If error is due to synthesis being unavailable, disable TTS
+        if (event.error === 'synthesis-unavailable' || event.error === 'not-allowed') {
+          this.ttsEnabled = false;
+          this.updateTTSButton();
+          this.showNotification("Voice unavailable - please check browser permissions", "error");
+        }
       };
 
       // Add a small delay to ensure voice is properly set
       setTimeout(() => {
-        this.synthesis.speak(utterance);
+        // Double-check TTS is still enabled before speaking
+        if (this.ttsEnabled && this.synthesis) {
+          this.synthesis.speak(utterance);
+        } else {
+          console.log("🔇 TTS was disabled before speech could start");
+        }
       }, 100);
     }
   }
@@ -651,7 +690,7 @@ class SimpleChatWidget {
 
     const avatarDiv = document.createElement("div");
     avatarDiv.className = "message-avatar";
-    avatarDiv.innerHTML = sender === "user" ? '<i class="fas fa-user"></i>' : '<i class="fas fa-robot"></i>';
+    avatarDiv.innerHTML = sender === "user" ? '<i class="fas fa-user"></i>' : '<i class="fas fa-headset"></i>';
 
     const contentDiv = document.createElement("div");
     contentDiv.className = "message-content";
@@ -808,6 +847,48 @@ class SimpleChatWidget {
         statusLabel.textContent = 'Disconnected';
       }
     }
+  }
+
+  showNotification(message, type = "info") {
+    // Create notification element if it doesn't exist
+    let notification = document.getElementById('voice-notification');
+    if (!notification) {
+      notification = document.createElement('div');
+      notification.id = 'voice-notification';
+      notification.style.cssText = `
+        position: fixed;
+        bottom: 100px;
+        right: 20px;
+        padding: 12px 20px;
+        border-radius: 8px;
+        color: white;
+        font-size: 14px;
+        font-weight: 500;
+        z-index: 10001;
+        opacity: 0;
+        transition: opacity 0.3s ease;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+      `;
+      document.body.appendChild(notification);
+    }
+
+    // Set color based on type
+    const colors = {
+      success: '#22c55e',
+      error: '#ef4444',
+      info: '#3b82f6',
+      warning: '#f59e0b'
+    };
+    notification.style.backgroundColor = colors[type] || colors.info;
+    notification.textContent = message;
+
+    // Show notification
+    notification.style.opacity = '1';
+
+    // Hide after 3 seconds
+    setTimeout(() => {
+      notification.style.opacity = '0';
+    }, 3000);
   }
 }
 
