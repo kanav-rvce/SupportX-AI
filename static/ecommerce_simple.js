@@ -476,7 +476,7 @@ class SimpleChatWidget {
     avatarDiv.innerHTML =
       sender === "user"
         ? '<i class="fas fa-user"></i>'
-        : '<i class="fas fa-robot"></i>';
+        : '<i class="fas fa-headset"></i>';
 
     const contentDiv = document.createElement("div");
     contentDiv.className = "message-content";
@@ -485,7 +485,8 @@ class SimpleChatWidget {
     bubbleDiv.className = "message-bubble";
 
     const textP = document.createElement("p");
-    textP.textContent = text;
+    // Format message with markdown-like syntax
+    textP.innerHTML = this.formatMessage(text);
 
     const timeDiv = document.createElement("div");
     timeDiv.className = "message-time";
@@ -531,6 +532,17 @@ class SimpleChatWidget {
 
     // Scroll to bottom
     this.scrollToBottom();
+  }
+
+  formatMessage(message) {
+    // Convert markdown-like formatting to HTML
+    return message
+      .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+      .replace(/\*(.*?)\*/g, '<em>$1</em>')
+      .replace(/\n/g, '<br>')
+      .replace(/(\d+\.\s)/g, '<br>$1')
+      .replace(/(•\s)/g, '<br>$1')
+      .replace(/^<br>/, ''); // Remove leading <br> if any
   }
 
   getSentimentEmoji(sentiment) {
