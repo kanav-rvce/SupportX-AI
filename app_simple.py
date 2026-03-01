@@ -8,6 +8,15 @@ from dotenv import load_dotenv
 # Load environment variables
 load_dotenv()
 
+# Import agent system with Gemini LLM
+try:
+    from agents.router_agent import RouterAgent
+    AGENT_SYSTEM_AVAILABLE = True
+    print("✅ Agent system imported successfully")
+except ImportError as e:
+    print(f"⚠️ Agent system not available: {e}")
+    AGENT_SYSTEM_AVAILABLE = False
+
 # Import memory/session management
 try:
     from memory.session_manager import SessionManager
@@ -109,6 +118,14 @@ def load_customer_orders():
 
 faq_data = load_faq_data()
 customer_orders = load_customer_orders()
+
+# Initialize RouterAgent with Gemini LLM
+if AGENT_SYSTEM_AVAILABLE:
+    router_agent = RouterAgent()
+    print("✅ RouterAgent initialized with Gemini LLM support")
+else:
+    router_agent = None
+    print("⚠️ Using fallback rule-based responses")
 
 def find_customer_by_id(customer_id):
     """Find customer by ID with flexible matching"""
@@ -612,11 +629,23 @@ def handle_user_message(data):
                 print(f"⚠️ Sentiment analysis error: {e}")
                 sentiment_analysis = {'analysis_available': False}
         
-        # Get response (with sentiment adjustment if available)
-        if sentiment_analysis and sentiment_analysis.get('analysis_available'):
+        # Get response using RouterAgent with Gemini LLM or fallback
+        if AGENT_SYSTEM_AVAILABLE and router_agent:
+            # Use agent system with Gemini LLM
+            session = session_manager.get_session(session_id) if MEMORY_AVAILABLE and session_manager else None
+            context = {
+                'session_id': session_id,
+                'sentiment': sentiment_analysis,
+                'session': session
+            }
+            response = router_agent.process(message, context)
+            print(f"🤖 Response generated via RouterAgent (Gemini-powered)")
+        elif sentiment_analysis and sentiment_analysis.get('analysis_available'):
             response = get_enhanced_response_with_sentiment(message, sentiment_analysis)
+            print(f"📝 Response generated via sentiment-enhanced fallback")
         else:
             response = get_simple_response(message)
+            print(f"📝 Response generated via simple fallback")
         
         # Store in session using proper session manager
         if MEMORY_AVAILABLE and session_manager:

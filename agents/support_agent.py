@@ -1,4 +1,5 @@
 from .base_agent import BaseAgent
+from typing import Dict, Any
 
 class SupportAgent(BaseAgent):
     def __init__(self):

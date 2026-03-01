@@ -1,7 +1,7 @@
 from .base_agent import BaseAgent
 from .nlp_processor import NLPProcessor
 from .deterministic_resolver import DeterministicResolver
-from memory.session_manager import SessionMemory
+from memory.session_manager import Session
 from agents.state_machine import OrderStatus
 from typing import Dict, List, Any, Tuple
 
@@ -25,7 +25,7 @@ class RouterAgent(BaseAgent):
             "general": GeneralAgent()
         }
     
-    def process_with_context(self, message: str, session: SessionMemory) -> Dict[str, Any]:
+    def process_with_context(self, message: str, session: Session) -> Dict[str, Any]:
         """
         DETERMINISTIC RESPONSE POLICY LAYER
         NO loops, NO repeated questions, NO status probing after complete detection
@@ -250,14 +250,14 @@ class RouterAgent(BaseAgent):
             'session_summary': session.get_conversation_summary()
         }
     
-    def process(self, message: str, session: SessionMemory) -> str:
+    def process(self, message: str, session: Session) -> str:
         """
         Legacy method for backward compatibility - returns just the response text
         """
         result = self.process_with_context(message, session)
         return result['response']
     
-    def _handle_multi_intent_human_like(self, message: str, intents: List[str], confidence_scores: Dict[str, float], session: SessionMemory, issue_context: Dict[str, Any]) -> str:
+    def _handle_multi_intent_human_like(self, message: str, intents: List[str], confidence_scores: Dict[str, float], session: Session, issue_context: Dict[str, Any]) -> str:
         """
         Handle messages with multiple intents in a natural, human-like way
         """
@@ -304,7 +304,7 @@ class RouterAgent(BaseAgent):
         # Combine responses in a natural, human-like way
         return self._merge_responses_naturally(intent_responses, user_name, empathy_level)
     
-    def _handle_multi_intent_structured(self, message: str, intents: List[str], confidence_scores: Dict[str, float], session: SessionMemory, issue_context: Dict[str, Any]) -> Tuple[str, List[str]]:
+    def _handle_multi_intent_structured(self, message: str, intents: List[str], confidence_scores: Dict[str, float], session: Session, issue_context: Dict[str, Any]) -> Tuple[str, List[str]]:
         """
         Handle messages with multiple intents and return response with agents used
         """
@@ -469,7 +469,7 @@ class RouterAgent(BaseAgent):
         
         return response
     
-    def _handle_single_intent_human_like(self, message: str, intent: str, confidence: float, session: SessionMemory, issue_context: Dict[str, Any]) -> str:
+    def _handle_single_intent_human_like(self, message: str, intent: str, confidence: float, session: Session, issue_context: Dict[str, Any]) -> str:
         """
         Handle messages with a single intent in a human-like way
         """
@@ -502,7 +502,7 @@ class RouterAgent(BaseAgent):
         print(f"🤖 Agent {selected_agent.name} responded")
         return response
     
-    def _handle_single_intent_structured(self, message: str, intent: str, confidence: float, session: SessionMemory, issue_context: Dict[str, Any]) -> Tuple[str, List[str]]:
+    def _handle_single_intent_structured(self, message: str, intent: str, confidence: float, session: Session, issue_context: Dict[str, Any]) -> Tuple[str, List[str]]:
         """
         Handle messages with a single intent and return response with agents used
         """
@@ -536,7 +536,7 @@ class RouterAgent(BaseAgent):
         print(f"🤖 Agent {selected_agent.name} responded")
         return response, [target_intent]
     
-    def _determine_routing_with_context(self, intent: str, confidence: float, session: SessionMemory) -> str:
+    def _determine_routing_with_context(self, intent: str, confidence: float, session: Session) -> str:
         """
         Determine which agent to route to based on intent, confidence, session context, and user state
         """
@@ -577,7 +577,7 @@ class RouterAgent(BaseAgent):
             # If user seems frustrated or confused, route to general for empathetic handling
             return "general"
     
-    def _resolve_implicit_entities(self, message: str, entities: Dict[str, List[str]], session: SessionMemory) -> Dict[str, List[str]]:
+    def _resolve_implicit_entities(self, message: str, entities: Dict[str, List[str]], session: Session) -> Dict[str, List[str]]:
         """
         Resolve implicit entity references from session memory for follow-up queries
         """
