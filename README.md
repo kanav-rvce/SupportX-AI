@@ -133,7 +133,8 @@ User (Text + Voice)
 - **Google Fonts (Inter)** - Typography
 
 ### **AI/NLP**
-- **Rule-Based NLP** - Intent classification & entity extraction
+- **Google Gemini LLM** - AI-powered conversational responses & context analysis (Gemini 2.5 Flash)
+- **Rule-Based NLP** - Intent classification & entity extraction (fallback & primary routing)
 - **Local Sentiment Analysis** - Emotion detection (no external APIs)
 - **Multi-Agent System** - Specialized domain agents
 - **State Machine** - Order status management
@@ -151,7 +152,6 @@ User (Text + Voice)
 - **Automatic Deployment** - CI/CD from main branch
 
 ### **What We're NOT Using**
-- ❌ LLM/GPT Models (OpenAI, Gemini, Claude)
 - ❌ RAG (Retrieval-Augmented Generation)
 - ❌ Vector Databases (Pinecone, Weaviate)
 - ❌ SQL Databases (PostgreSQL, MySQL)
