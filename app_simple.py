@@ -101,7 +101,7 @@ else:
     session_manager = None
     print("⚠️ Using fallback in-memory session storage")
 
-# Load FAQ data and customer orders
+# Load FAQ data
 def load_faq_data():
     try:
         with open('datasets/ai_customer_support_data.json', 'r') as f:
@@ -109,15 +109,11 @@ def load_faq_data():
     except:
         return []
 
-def load_customer_orders():
-    try:
-        with open('datasets/customer_order_dataset.json', 'r') as f:
-            return json.load(f)
-    except:
-        return []
-
 faq_data = load_faq_data()
-customer_orders = load_customer_orders()
+
+# Import DB-backed data access (with JSON fallback built-in)
+from data.order_data_access import get_order_by_id as db_get_order, \
+                                    get_customer_by_id as db_get_customer
 
 # Initialize RouterAgent with Gemini LLM
 if AGENT_SYSTEM_AVAILABLE:
@@ -128,32 +124,21 @@ else:
     print("⚠️ Using fallback rule-based responses")
 
 def find_customer_by_id(customer_id):
-    """Find customer by ID with flexible matching"""
-    customer_id = customer_id.upper().strip()
-    
-    # Try exact match first
-    for customer in customer_orders:
-        if customer.get('customer_id', '').upper() == customer_id:
-            return customer
-    
-    # Try partial match (e.g., if user types CUST220 instead of CUST0220)
-    for customer in customer_orders:
-        cust_id = customer.get('customer_id', '').upper()
-        if customer_id in cust_id or cust_id in customer_id:
-            return customer
-    
-    return None
+    """Find customer by ID — PostgreSQL primary, JSON fallback."""
+    return db_get_customer(customer_id)
 
 def find_order_by_id(order_id):
-    """Find order by ID across all customers"""
-    order_id = order_id.upper().strip()
-    
-    for customer in customer_orders:
-        for order in customer.get('orders', []):
-            if order.get('order_id', '').upper() == order_id:
-                return order, customer
-    
-    return None, None
+    """Find order by ID — PostgreSQL primary, JSON fallback.
+    Returns (order_dict, customer_dict) to keep existing call-sites working."""
+    result = db_get_order(order_id)
+    if result is None:
+        return None, None
+    # Reconstruct a minimal customer dict for backward compat
+    customer = {
+        'name':        result.get('customer_name'),
+        'customer_id': result.get('customer_id'),
+    }
+    return result, customer
 
 def extract_ids_from_message(message):
     """Extract customer IDs and order IDs from message with improved patterns"""
@@ -239,25 +224,27 @@ def get_simple_response(message):
         customer = find_customer_by_id(customer_id)
         
         if customer:
-            name = customer.get('name', 'Customer')
+            name   = customer.get('customer_name') or customer.get('name', 'Customer')
             orders = customer.get('orders', [])
             
-            response = f"📋 **Customer Details for {customer_id}:**\n\n"
+            response  = f"📋 **Customer Details for {customer_id}:**\n\n"
             response += f"👤 **Name:** {name}\n"
             response += f"📦 **Total Orders:** {len(orders)}\n\n"
             
             if orders:
                 response += "**Recent Orders:**\n"
-                for i, order in enumerate(orders[-3:], 1):  # Show last 3 orders
-                    status_emoji = "🚚" if order.get('status') == 'In Transit' else "✅" if order.get('status') == 'Delivered' else "↩️" if order.get('status') == 'Returned' else "📦"
+                for i, order in enumerate(orders[-3:], 1):
+                    s = order.get('status', '')
+                    status_emoji = "🚚" if s == 'In Transit' else "✅" if s == 'Delivered' else "↩️" if s == 'Returned' else "📦"
                     response += f"{i}. {status_emoji} **{order.get('order_id')}** - {order.get('product')} (₹{order.get('amount', 0):,})\n"
-                    response += f"   Status: {order.get('status')} | Platform: {order.get('platform')} | Payment: {order.get('payment_mode')}\n\n"
+                    response += f"   Status: {s} | Platform: {order.get('platform')} | Payment: {order.get('payment_mode')}\n\n"
             
             response += "Need help with any specific order? Just ask!"
             return response
         else:
-            # Suggest valid customer IDs
-            return f"❌ Sorry, I couldn't find customer {customer_id} in our RVCE campus store records.\n\n💡 **Please check the customer ID and try again.**\n\n📋 **Valid customer ID examples:**\n• CUST0001 (Isha - 2 orders)\n• CUST0002 (Riya - 3 orders)\n• CUST0003 (Arjun - 4 orders)\n• CUST0007 (Aditya - 2 orders)\n\n🔍 **Tip:** Customer IDs are in format CUST0001 to CUST0050. Make sure to include 'CUST' before the numbers!"
+            return (f"❌ Sorry, I couldn't find customer **{customer_id}** in our records.\n\n"
+                    "💡 Customer IDs are in the format **CUST0001** to **CUST0050**.\n"
+                    "Example: *'Details of CUST0001'*")
     
     # Handle specific order lookup
     if order_ids:

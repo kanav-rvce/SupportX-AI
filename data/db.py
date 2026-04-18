@@ -1,0 +1,86 @@
+"""
+PostgreSQL connection and schema management for SupportX AI
+Falls back to JSON if PostgreSQL is unavailable.
+"""
+import os
+import json
+from pathlib import Path
+
+# Try to import psycopg2
+try:
+    import psycopg2
+    import psycopg2.extras
+    PSYCOPG2_AVAILABLE = True
+except ImportError:
+    PSYCOPG2_AVAILABLE = False
+
+# DB config from .env or defaults (local dev)
+DB_CONFIG = {
+    'host':     os.getenv('DB_HOST', 'localhost'),
+    'port':     int(os.getenv('DB_PORT', 5432)),
+    'dbname':   os.getenv('DB_NAME', 'supportx_ai'),
+    'user':     os.getenv('DB_USER', os.getenv('USER', 'postgres')),
+    'password': os.getenv('DB_PASSWORD', ''),
+}
+
+_connection = None
+
+def get_connection():
+    """Return a live psycopg2 connection, reconnecting if needed."""
+    global _connection
+    if not PSYCOPG2_AVAILABLE:
+        return None
+    try:
+        if _connection is None or _connection.closed:
+            cfg = {k: v for k, v in DB_CONFIG.items() if v != ''}
+            _connection = psycopg2.connect(**cfg)
+            _connection.autocommit = True
+        return _connection
+    except Exception as e:
+        print(f"⚠️  DB connection failed: {e}")
+        return None
+
+def is_db_available() -> bool:
+    return get_connection() is not None
+
+def create_schema():
+    """Create all tables if they don't exist."""
+    conn = get_connection()
+    if not conn:
+        return False
+    with conn.cursor() as cur:
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS customers (
+                customer_id  TEXT PRIMARY KEY,
+                name         TEXT NOT NULL,
+                created_at   TIMESTAMPTZ DEFAULT NOW()
+            );
+
+            CREATE TABLE IF NOT EXISTS orders (
+                order_id     TEXT PRIMARY KEY,
+                customer_id  TEXT REFERENCES customers(customer_id),
+                product      TEXT,
+                platform     TEXT,
+                status       TEXT,
+                payment_mode TEXT,
+                amount       NUMERIC(10,2) DEFAULT 0,
+                created_at   TIMESTAMPTZ DEFAULT NOW()
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_orders_customer ON orders(customer_id);
+            CREATE INDEX IF NOT EXISTS idx_orders_status   ON orders(status);
+
+            CREATE TABLE IF NOT EXISTS sessions (
+                session_id          TEXT PRIMARY KEY,
+                user_name           TEXT,
+                persistent_entities JSONB  DEFAULT '{}',
+                conversation_history JSONB DEFAULT '[]',
+                communication_style TEXT   DEFAULT 'friendly',
+                user_tone           TEXT   DEFAULT 'neutral',
+                unresolved_issues   JSONB  DEFAULT '[]',
+                created_at          TIMESTAMPTZ DEFAULT NOW(),
+                last_activity       TIMESTAMPTZ DEFAULT NOW()
+            );
+        """)
+    print("✅ PostgreSQL schema ready")
+    return True
