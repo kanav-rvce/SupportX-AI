@@ -287,6 +287,80 @@ def get_simple_response(message):
             # Suggest valid order IDs
             return f"❌ Sorry, I couldn't find order {order_id} in our RVCE campus store records.\n\n💡 **Please check the order ID and try again.**\n\n📋 **Valid order ID examples:**\n• ORD54582 (Groceries - In Transit)\n• ORD63640 (Shoes - Delivered)\n• ORD90495 (Burger - Delivered)\n• ORD82776 (Burger - Returned)\n\n🔍 **Tip:** Order IDs are usually in your email confirmation. Make sure to include 'ORD' before the numbers!"
     
+    # ── SMART MENU RESPONSES ──────────────────────────────────────────────────
+    # Detect "what can you help with" type questions for each category
+
+    # Tech support menu
+    if any(phrase in message_lower for phrase in [
+        'tech support', 'technical support', 'what tech', 'tech help',
+        'what technical', 'technical help', 'what support', 'support options',
+        'what can you help', 'what all', 'what do you', 'what can you do',
+        'capabilities', 'features', 'options', 'menu', 'list'
+    ]):
+        return (
+            "🔧 **Tech Support Available:**\n\n"
+            "I can help you with the following devices and software:\n\n"
+            "📷 **GoPro / Camera** - Setup, pairing, troubleshooting\n"
+            "💻 **Laptop / Dell XPS** - Power issues, charging, battery\n"
+            "📺 **Smart TV / LG TV** - Network, firmware, HDMI setup\n"
+            "🏢 **Microsoft Office** - Account, subscription, Word/Excel\n"
+            "🔧 **General Device Issues** - Any hardware/software problem\n\n"
+            "Just ask about the specific device or software you need help with!\n"
+            "💡 Example: *'GoPro not connecting'* or *'Laptop won't turn on'*"
+        )
+
+    # Device help menu
+    if any(phrase in message_lower for phrase in [
+        'device help', 'device support', 'what devices', 'which devices',
+        'device list', 'devices you support', 'device options'
+    ]):
+        return (
+            "📱 **Devices I Can Help With:**\n\n"
+            "• 📷 **GoPro** - Setup, app pairing, reset\n"
+            "• 💻 **Laptop / Dell XPS** - Power, charging, battery issues\n"
+            "• 📺 **Smart TV / LG** - Network, HDMI, firmware\n"
+            "• 🖥️ **Desktop / PC** - General hardware issues\n"
+            "• 📱 **Smartphone** - Basic troubleshooting\n\n"
+            "Tell me which device you need help with!"
+        )
+
+    # Product info menu
+    if any(phrase in message_lower for phrase in [
+        'product info', 'what products', 'products available', 'what do you sell',
+        'what items', 'product list', 'what can i buy', 'available products',
+        'product categories', 'what all products'
+    ]):
+        return (
+            "🛍️ **Products Available at RVCE Campus Store:**\n\n"
+            "💻 **Electronics** - Laptops, smartphones, calculators, accessories\n"
+            "📚 **Books & Stationery** - Textbooks, notebooks, pens, lab manuals\n"
+            "👕 **Fashion** - RVCE T-shirts, hoodies, clothing\n"
+            "🎒 **Campus Essentials** - Lab coats, ID holders, uniforms, supplies\n"
+            "🍔 **Food & Snacks** - Canteen items, beverages, snacks\n"
+            "🏋️ **Sports & Fitness** - Equipment, apparel, accessories\n\n"
+            "Ask me about any specific product or category!"
+        )
+
+    # What all can you help with (general)
+    if any(phrase in message_lower for phrase in [
+        'what can you help', 'what all can you', 'what do you help',
+        'help me with what', 'what are your', 'what services'
+    ]):
+        return (
+            "👋 **Here's everything I can help you with:**\n\n"
+            "📦 **Order Tracking** - Track any order with its ID (e.g. ORD12345)\n"
+            "👤 **Customer Lookup** - Find customer details by ID (e.g. CUST0001)\n"
+            "↩️ **Returns & Refunds** - Process returns, check refund status\n"
+            "💰 **Billing** - Payment issues, double charges, invoices\n"
+            "🚚 **Delivery** - Campus delivery status and options\n"
+            "📚 **Products** - Books, electronics, campus essentials\n"
+            "🎓 **Student Discounts** - Offers and deals for RVCE students\n"
+            "🔧 **Tech Support** - GoPro, laptops, Smart TV, Microsoft Office\n\n"
+            "What would you like help with?"
+        )
+
+    # ── END SMART MENU RESPONSES ──────────────────────────────────────────────
+
     # Order tracking (general) - improved patterns
     if any(word in message_lower for word in ['order', 'track', 'status']) and not order_ids and not any(word in message_lower for word in ['return', 'refund', 'cancel']):
         # Check for common variations
