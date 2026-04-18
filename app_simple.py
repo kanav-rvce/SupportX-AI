@@ -397,6 +397,28 @@ def get_simple_response(message):
         else:
             return "🤔 I'd be happy to help! I can provide step-by-step guidance for:\n\n🎥 **Tech Setup** - GoPro, laptops, software\n📦 **Order Management** - Tracking, returns, refunds\n🛍️ **Shopping** - Product info, discounts, availability\n📚 **Campus Services** - Textbooks, supplies, delivery\n\nWhat specific topic would you like help with?"
     
+    # Try Gemini for general knowledge questions (if available)
+    if AGENT_SYSTEM_AVAILABLE:
+        # Check if this is a general knowledge question
+        knowledge_keywords = ['what is', 'explain', 'tell me about', 'how does', 'why', 'define', 'meaning of']
+        if any(keyword in message_lower for keyword in knowledge_keywords):
+            try:
+                from agents.llm_service import LLMService
+                llm = LLMService()
+                if llm.is_available:
+                    context = {
+                        'user_name': '',
+                        'conversation_history': [],
+                        'persistent_entities': {},
+                        'communication_style': 'friendly'
+                    }
+                    response = llm.generate_human_like_response(message, context)
+                    print(f"🤖 Gemini response generated for general knowledge question")
+                    return response
+            except Exception as e:
+                print(f"⚠️ Gemini generation failed: {e}")
+                # Continue to default response
+    
     # Default response with smart suggestions
     return "I'm SupportX AI, here to help with your RVCE campus shopping needs! 🎯\n\n**I can help you with:**\n📦 **Order tracking** - Say 'Track ORD12345'\n👤 **Customer details** - Say 'Details of CUST0001'\n🎥 **Tech support** - Ask 'How does GoPro work?'\n💻 **Device help** - Say 'Laptop not working'\n📚 **Product info** - Ask about textbooks, electronics\n🎓 **Student discounts** - Ask about available offers\n↩️ **Returns & refunds** - Get help with returns\n💰 **Billing questions** - Resolve payment issues\n\n💡 **Quick tip:** Be specific about what you need help with, and I'll provide detailed step-by-step guidance!\n\n**What would you like assistance with today?**"
 
@@ -629,23 +651,13 @@ def handle_user_message(data):
                 print(f"⚠️ Sentiment analysis error: {e}")
                 sentiment_analysis = {'analysis_available': False}
         
-        # Get response using RouterAgent with Gemini LLM or fallback
-        if AGENT_SYSTEM_AVAILABLE and router_agent:
-            # Use agent system with Gemini LLM
-            session = session_manager.get_session(session_id) if MEMORY_AVAILABLE and session_manager else None
-            context = {
-                'session_id': session_id,
-                'sentiment': sentiment_analysis,
-                'session': session
-            }
-            response = router_agent.process(message, context)
-            print(f"🤖 Response generated via RouterAgent (Gemini-powered)")
-        elif sentiment_analysis and sentiment_analysis.get('analysis_available'):
+        # Get response using simple system (with optional Gemini enhancement)
+        if sentiment_analysis and sentiment_analysis.get('analysis_available'):
             response = get_enhanced_response_with_sentiment(message, sentiment_analysis)
-            print(f"📝 Response generated via sentiment-enhanced fallback")
+            print(f"📝 Response generated via sentiment-enhanced system")
         else:
             response = get_simple_response(message)
-            print(f"📝 Response generated via simple fallback")
+            print(f"📝 Response generated via simple system")
         
         # Store in session using proper session manager
         if MEMORY_AVAILABLE and session_manager:
