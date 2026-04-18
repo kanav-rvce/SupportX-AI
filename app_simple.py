@@ -123,6 +123,18 @@ else:
     router_agent = None
     print("⚠️ Using fallback rule-based responses")
 
+# Initialize LLMService ONCE at startup (not per-request)
+llm_service = None
+try:
+    from agents.llm_service import LLMService
+    llm_service = LLMService()
+    if llm_service.is_available:
+        print("✅ Gemini LLM ready for general queries")
+    else:
+        print("⚠️ Gemini LLM not available - using rule-based fallback")
+except Exception as e:
+    print(f"⚠️ LLMService init failed: {e}")
+
 def find_customer_by_id(customer_id):
     """Find customer by ID — PostgreSQL primary, JSON fallback."""
     return db_get_customer(customer_id)
@@ -173,9 +185,9 @@ def extract_ids_from_message(message):
     
     return customer_matches, order_matches
 
-def get_enhanced_response_with_sentiment(message, sentiment_analysis):
+def get_enhanced_response_with_sentiment(message, sentiment_analysis, session_history=None):
     """Get response adjusted for customer sentiment"""
-    base_response = get_simple_response(message)
+    base_response = get_simple_response(message, session_history)
     
     if not sentiment_analysis.get('analysis_available'):
         return base_response
@@ -210,7 +222,7 @@ def get_enhanced_response_with_sentiment(message, sentiment_analysis):
     
     return base_response
 
-def get_simple_response(message):
+def get_simple_response(message, session_history=None):
     """Enhanced rule-based responses for RVCE Campus Store with order/customer lookup"""
     message_lower = message.lower()
     message_upper = message.upper()
@@ -458,28 +470,41 @@ def get_simple_response(message):
         else:
             return "🤔 I'd be happy to help! I can provide step-by-step guidance for:\n\n🎥 **Tech Setup** - GoPro, laptops, software\n📦 **Order Management** - Tracking, returns, refunds\n🛍️ **Shopping** - Product info, discounts, availability\n📚 **Campus Services** - Textbooks, supplies, delivery\n\nWhat specific topic would you like help with?"
     
-    # Try Gemini for general knowledge questions (if available)
-    if AGENT_SYSTEM_AVAILABLE:
-        # Check if this is a general knowledge question
-        knowledge_keywords = ['what is', 'explain', 'tell me about', 'how does', 'why', 'define', 'meaning of']
-        if any(keyword in message_lower for keyword in knowledge_keywords):
+    # ── Gemini LLM for anything not handled by rules above ───────────────────
+    # Covers: general knowledge, technical questions, complex queries,
+    # conversational messages, anything the rule-based system didn't catch.
+    if llm_service and llm_service.is_available:
+        gemini_triggers = [
+            # General knowledge
+            'what is', 'what are', 'explain', 'tell me about', 'how does',
+            'how do', 'how can', 'why', 'define', 'meaning of', 'difference between',
+            # Technical / troubleshooting
+            'not working', 'broken', 'error', 'issue', 'problem', 'fix',
+            'setup', 'install', 'configure', 'connect', 'troubleshoot',
+            'internet', 'wifi', 'network', 'password', 'login',
+            # Conversational / open-ended
+            'tell me', 'can you', 'could you', 'would you', 'i want to know',
+            'i need help with', 'help me understand', 'give me',
+            # Product / recommendation
+            'recommend', 'suggest', 'best', 'compare', 'which one',
+        ]
+        is_long_query = len(message_lower.split()) > 8
+
+        if is_long_query or any(kw in message_lower for kw in gemini_triggers):
             try:
-                from agents.llm_service import LLMService
-                llm = LLMService()
-                if llm.is_available:
-                    context = {
-                        'user_name': '',
-                        'conversation_history': [],
-                        'persistent_entities': {},
-                        'communication_style': 'friendly'
-                    }
-                    response = llm.generate_human_like_response(message, context)
-                    print(f"🤖 Gemini response generated for general knowledge question")
+                context = {
+                    'user_name': '',
+                    'conversation_history': session_history or [],
+                    'persistent_entities': {},
+                    'communication_style': 'friendly',
+                }
+                response = llm_service.generate_human_like_response(message, context)
+                if response:
+                    print(f"🤖 Gemini handled: '{message[:60]}'")
                     return response
             except Exception as e:
-                print(f"⚠️ Gemini generation failed: {e}")
-                # Continue to default response
-    
+                print(f"⚠️ Gemini failed: {e}")
+
     # Default response with smart suggestions
     return "I'm SupportX AI, here to help with your RVCE campus shopping needs! 🎯\n\n**I can help you with:**\n📦 **Order tracking** - Say 'Track ORD12345'\n👤 **Customer details** - Say 'Details of CUST0001'\n🎥 **Tech support** - Ask 'How does GoPro work?'\n💻 **Device help** - Say 'Laptop not working'\n📚 **Product info** - Ask about textbooks, electronics\n🎓 **Student discounts** - Ask about available offers\n↩️ **Returns & refunds** - Get help with returns\n💰 **Billing questions** - Resolve payment issues\n\n💡 **Quick tip:** Be specific about what you need help with, and I'll provide detailed step-by-step guidance!\n\n**What would you like assistance with today?**"
 
@@ -714,11 +739,16 @@ def handle_user_message(data):
         
         # Get response using simple system (with optional Gemini enhancement)
         if sentiment_analysis and sentiment_analysis.get('analysis_available'):
-            response = get_enhanced_response_with_sentiment(message, sentiment_analysis)
+            response = get_enhanced_response_with_sentiment(message, sentiment_analysis, session_history)
             print(f"📝 Response generated via sentiment-enhanced system")
         else:
-            response = get_simple_response(message)
-            print(f"📝 Response generated via simple system")
+            # Pass session history so Gemini has conversation context
+            session_history = []
+            if MEMORY_AVAILABLE and session_manager:
+                sess = session_manager.get_session(session_id)
+                session_history = sess.conversation_history[-6:]  # last 6 exchanges
+            response = get_simple_response(message, session_history)
+            print(f"📝 Response generated")
         
         # Store in session using proper session manager
         if MEMORY_AVAILABLE and session_manager:
