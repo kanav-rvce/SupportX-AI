@@ -1,5 +1,5 @@
 from flask import Flask, render_template, request, jsonify
-from flask_socketio import SocketIO, emit
+from flask_socketio import SocketIO, emit, join_room
 import json
 import time
 import os
@@ -16,6 +16,20 @@ try:
 except ImportError as e:
     print(f"⚠️ Agent system not available: {e}")
     AGENT_SYSTEM_AVAILABLE = False
+
+# Import ticket/escalation service
+try:
+    from data.ticket_service import (
+        should_escalate, create_ticket, assign_ticket, resolve_ticket,
+        get_open_tickets, get_escalation_config, update_escalation_config,
+        increment_failed_count, reset_failed_count, get_failed_count,
+        get_retry_message
+    )
+    TICKET_SERVICE_AVAILABLE = True
+    print("✅ Ticket service imported successfully")
+except Exception as e:
+    print(f"⚠️ Ticket service not available: {e}")
+    TICKET_SERVICE_AVAILABLE = False
 
 # Import memory/session management
 try:
@@ -114,6 +128,9 @@ faq_data = load_faq_data()
 # Import DB-backed data access (with JSON fallback built-in)
 from data.order_data_access import get_order_by_id as db_get_order, \
                                     get_customer_by_id as db_get_customer
+
+# Import DB connection for admin routes
+from data.db import get_connection, is_db_available
 
 # Initialize RouterAgent with Gemini LLM
 if AGENT_SYSTEM_AVAILABLE:
@@ -730,25 +747,67 @@ def handle_user_message(data):
                     sentiment_info = sentiment_analysis['sentiment']
                     emoji = get_sentiment_emoji(sentiment_info['sentiment'])
                     print(f"📊 Sentiment: {sentiment_info['sentiment']} {emoji} (confidence: {max(sentiment_info['confidence_scores'].values()):.2f})")
-                    
-                    if sentiment_analysis.get('should_escalate'):
-                        print(f"🚨 High priority - negative sentiment detected")
             except Exception as e:
                 print(f"⚠️ Sentiment analysis error: {e}")
                 sentiment_analysis = {'analysis_available': False}
-        
-        # Get response using simple system (with optional Gemini enhancement)
-        if sentiment_analysis and sentiment_analysis.get('analysis_available'):
-            response = get_enhanced_response_with_sentiment(message, sentiment_analysis, session_history)
-            print(f"📝 Response generated via sentiment-enhanced system")
-        else:
-            # Pass session history so Gemini has conversation context
-            session_history = []
-            if MEMORY_AVAILABLE and session_manager:
-                sess = session_manager.get_session(session_id)
-                session_history = sess.conversation_history[-6:]  # last 6 exchanges
-            response = get_simple_response(message, session_history)
-            print(f"📝 Response generated")
+
+        # ── Session history for Gemini context ───────────────────────────────
+        session_history = []
+        if MEMORY_AVAILABLE and session_manager:
+            sess = session_manager.get_session(session_id)
+            session_history = sess.conversation_history[-6:]
+
+        # ── Escalation check ──────────────────────────────────────────────────
+        escalated = False
+        if TICKET_SERVICE_AVAILABLE:
+            failed_count = get_failed_count(session_id)
+            do_escalate, reason = should_escalate(
+                session_id, message, sentiment_analysis, failed_count
+            )
+            if do_escalate:
+                escalated = True
+                ticket_id = create_ticket(session_id, reason)
+                agent     = assign_ticket(ticket_id)
+                # Notify admin dashboard
+                socketio.emit('new_ticket', {
+                    'ticket_id':  ticket_id,
+                    'session_id': session_id,
+                    'trigger_reason': reason
+                }, namespace='/')
+                if agent:
+                    response = (
+                        "I've connected you with a **Support Agent** who will be with you shortly. "
+                        "Please hold on — they've been notified and will respond here in this chat."
+                    )
+                else:
+                    response = (
+                        "I've raised a support ticket for you. Unfortunately, no agents are available "
+                        "right now, but our team will get back to you as soon as possible. "
+                        "We apologise for the wait!"
+                    )
+                reset_failed_count(session_id)
+
+        # ── Generate bot response (if not escalated) ──────────────────────────
+        if not escalated:
+            if sentiment_analysis and sentiment_analysis.get('analysis_available'):
+                response = get_enhanced_response_with_sentiment(message, sentiment_analysis, session_history)
+            else:
+                response = get_simple_response(message, session_history)
+
+            # Track failed/unhelpful responses
+            if TICKET_SERVICE_AVAILABLE:
+                default_phrases = [
+                    "i'm supportx ai, here to help",
+                    "i didn't receive any message",
+                    "could you please try again",
+                ]
+                is_default = any(p in response.lower() for p in default_phrases)
+                if is_default:
+                    increment_failed_count(session_id)
+                else:
+                    reset_failed_count(session_id)
+
+        print(f"📝 Response generated ({'escalated' if escalated else 'bot'})")
         
         # Store in session using proper session manager
         if MEMORY_AVAILABLE and session_manager:
@@ -867,6 +926,328 @@ def handle_clear_session():
         'fresh_start': True,
         'storage_type': 'SessionManager' if MEMORY_AVAILABLE else 'Simple'
     })
+
+    emit('session_cleared', {
+        'message': 'Session cleared successfully',
+        'session_id': session_id,
+        'fresh_start': True,
+        'storage_type': 'SessionManager' if MEMORY_AVAILABLE else 'Simple'
+    })
+
+# ── Agent Socket.IO events ────────────────────────────────────────────────────
+@socketio.on('join_session')
+def handle_join_session(data):
+    session_id = data.get('session_id') or request.sid
+    join_room(session_id)
+
+@socketio.on('agent_online')
+def handle_agent_online(data):
+    agent_id = data.get('agent_id')
+    if agent_id and is_db_available():
+        conn = get_connection()
+        with conn.cursor() as cur:
+            cur.execute("UPDATE agents SET is_online=TRUE, last_seen=NOW() WHERE agent_id=%s", (agent_id,))
+    print(f"👤 Agent online: {data.get('name')}")
+
+@socketio.on('agent_offline')
+def handle_agent_offline(data):
+    agent_id = data.get('agent_id')
+    if agent_id and is_db_available():
+        conn = get_connection()
+        with conn.cursor() as cur:
+            cur.execute("UPDATE agents SET is_online=FALSE WHERE agent_id=%s", (agent_id,))
+    print(f"👤 Agent offline: {agent_id}")
+
+@socketio.on('agent_message')
+def handle_agent_message(data):
+    session_id = data.get('session_id')
+    message    = data.get('message', '')
+    if not session_id or not message:
+        return
+    # Store agent message in session history
+    if MEMORY_AVAILABLE and session_manager:
+        sess = session_manager.get_session(session_id)
+        sess.conversation_history.append({
+            'agent': message,
+            'timestamp': time.time()
+        })
+        session_manager.update_session(sess)
+    # Forward to user's chat widget
+    socketio.emit('bot_message', {
+        'message': message,
+        'is_agent': True,
+        'sender_label': 'Support Agent'
+    }, room=session_id)
+    print(f"👤 Agent message sent to session {session_id}")
+
+@socketio.on('agent_takeover')
+def handle_agent_takeover(data):
+    """Agent clicks 'Take Over' — notify the user they're now with a human."""
+    session_id  = data.get('session_id')
+    agent_name  = data.get('agent_name', 'Support Agent')
+    ticket_id   = data.get('ticket_id')
+    if not session_id:
+        return
+    # Mark ticket as assigned if ticket_id provided
+    if ticket_id and TICKET_SERVICE_AVAILABLE:
+        assign_ticket(ticket_id)
+    # Notify the user in their chat widget
+    socketio.emit('bot_message', {
+        'message': f"You're now connected to a human agent — **{agent_name}**. How can I help you?",
+        'is_agent': True,
+        'sender_label': agent_name
+    }, room=session_id)
+    # Notify all admin dashboard clients
+    socketio.emit('ticket_assigned', {
+        'ticket_id':  ticket_id,
+        'session_id': session_id,
+        'agent_name': agent_name
+    })
+    print(f"👤 Agent {agent_name} took over session {session_id}")
+
+# ── Admin API routes ──────────────────────────────────────────────────────────
+@app.route('/admin')
+def admin_dashboard():
+    return render_template('admin.html')
+
+@app.route('/api/admin/stats')
+def admin_stats():
+    from data.db import get_connection, is_db_available
+    stats = {
+        'total_sessions': 0, 'bot_resolved': 0, 'escalated': 0,
+        'open_tickets': 0, 'active_now': 0, 'avg_session_time': '—',
+        'sentiment_trend': [],
+        'sentiment_counts': {'positive': 0, 'negative': 0, 'neutral': 0}
+    }
+    if is_db_available():
+        try:
+            conn = get_connection()
+            with conn.cursor() as cur:
+                cur.execute("SELECT COUNT(*) FROM sessions")
+                stats['total_sessions'] = cur.fetchone()[0]
+                cur.execute("SELECT COUNT(*) FROM sessions WHERE is_escalated=TRUE")
+                stats['escalated'] = cur.fetchone()[0]
+                stats['bot_resolved'] = stats['total_sessions'] - stats['escalated']
+                cur.execute("SELECT COUNT(*) FROM tickets WHERE status='open'")
+                stats['open_tickets'] = cur.fetchone()[0]
+                # Active in last 5 min
+                cur.execute("SELECT COUNT(*) FROM sessions WHERE last_activity > NOW() - INTERVAL '5 minutes'")
+                stats['active_now'] = cur.fetchone()[0]
+                # Sentiment counts across all sessions
+                cur.execute("SELECT sentiment_history FROM sessions WHERE sentiment_history IS NOT NULL")
+                pos = neg = neu = 0
+                for (hist,) in cur.fetchall():
+                    for s in (hist or []):
+                        sent = s.get('sentiment', 'NEUTRAL').upper()
+                        if sent == 'POSITIVE':   pos += 1
+                        elif sent == 'NEGATIVE': neg += 1
+                        else:                    neu += 1
+                stats['sentiment_counts'] = {'positive': pos, 'negative': neg, 'neutral': neu}
+                # Sentiment trend (last 24h by hour)
+                cur.execute("""
+                    SELECT DATE_TRUNC('hour', TO_TIMESTAMP(last_activity)) as hr,
+                           sentiment_history
+                    FROM sessions
+                    WHERE last_activity > EXTRACT(EPOCH FROM NOW() - INTERVAL '24 hours')
+                    ORDER BY hr
+                """)
+                rows = cur.fetchall()
+                trend_map = {}
+                for row in rows:
+                    hr = str(row[0])[:16] if row[0] else 'unknown'
+                    history = row[1] or []
+                    if hr not in trend_map:
+                        trend_map[hr] = {'hour': hr, 'positive': 0, 'negative': 0, 'neutral': 0}
+                    for s in history:
+                        sent = s.get('sentiment', 'NEUTRAL').upper()
+                        if sent == 'POSITIVE':   trend_map[hr]['positive'] += 1
+                        elif sent == 'NEGATIVE': trend_map[hr]['negative'] += 1
+                        else:                    trend_map[hr]['neutral']  += 1
+                stats['sentiment_trend'] = list(trend_map.values())
+        except Exception as e:
+            print(f"⚠️ Stats error: {e}")
+    return jsonify(stats)
+
+@app.route('/api/admin/sessions')
+def admin_sessions():
+    from data.db import get_connection, is_db_available
+    if is_db_available():
+        try:
+            conn = get_connection()
+            with conn.cursor() as cur:
+                cur.execute("""
+                    SELECT session_id, conversation_history, sentiment_history,
+                           is_escalated, last_activity
+                    FROM sessions ORDER BY last_activity DESC
+                """)
+                cols = ['session_id','conversation_history','sentiment_history','is_escalated','last_activity']
+                rows = []
+                for r in cur.fetchall():
+                    d = dict(zip(cols, r))
+                    if d['last_activity']:
+                        d['last_activity'] = d['last_activity'].timestamp()
+                    rows.append(d)
+                return jsonify(rows)
+        except Exception as e:
+            print(f"⚠️ Sessions fetch error: {e}")
+    return jsonify([])
+
+@app.route('/api/admin/session/<session_id>')
+def admin_session_detail(session_id):
+    from data.db import get_connection, is_db_available
+    if is_db_available():
+        try:
+            conn = get_connection()
+            with conn.cursor() as cur:
+                cur.execute("""
+                    SELECT session_id, conversation_history, sentiment_history, is_escalated
+                    FROM sessions WHERE session_id=%s
+                """, (session_id,))
+                row = cur.fetchone()
+                if row:
+                    return jsonify({
+                        'session_id': row[0],
+                        'conversation_history': row[1] or [],
+                        'sentiment_history': row[2] or [],
+                        'is_escalated': row[3]
+                    })
+        except Exception as e:
+            print(f"⚠️ Session detail error: {e}")
+    return jsonify({'session_id': session_id, 'conversation_history': [], 'is_escalated': False})
+
+@app.route('/api/admin/session/<session_id>', methods=['DELETE'])
+def admin_delete_session(session_id):
+    from data.db import get_connection, is_db_available
+    if is_db_available():
+        try:
+            conn = get_connection()
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM sessions WHERE session_id=%s", (session_id,))
+        except Exception as e:
+            print(f"⚠️ Delete session error: {e}")
+    return jsonify({'success': True})
+
+@app.route('/api/admin/sessions', methods=['DELETE'])
+def admin_delete_all_sessions():
+    from data.db import get_connection, is_db_available
+    if is_db_available():
+        try:
+            conn = get_connection()
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM tickets")
+                cur.execute("DELETE FROM sessions")
+        except Exception as e:
+            print(f"⚠️ Delete all sessions error: {e}")
+    return jsonify({'success': True})
+
+@app.route('/api/admin/tickets')
+def admin_tickets():
+    from data.ticket_service import get_open_tickets
+    status_filter = request.args.get('status', 'all')
+    tickets = get_open_tickets()
+    if status_filter != 'all':
+        tickets = [t for t in tickets if t['status'] == status_filter]
+    for t in tickets:
+        if t.get('created_at'):
+            t['created_at'] = str(t['created_at'])
+        t.pop('conversation_history', None)
+    return jsonify(tickets)
+
+@app.route('/api/admin/ticket/<ticket_id>/resolve', methods=['POST'])
+def admin_resolve_ticket(ticket_id):
+    from data.ticket_service import resolve_ticket
+    resolve_ticket(ticket_id)
+    return jsonify({'success': True})
+
+@app.route('/api/admin/ticket/<ticket_id>/assign', methods=['POST'])
+def admin_assign_ticket(ticket_id):
+    from data.ticket_service import assign_ticket
+    data     = request.get_json() or {}
+    agent_id = data.get('agent_id')
+    if agent_id and is_db_available():
+        try:
+            conn = get_connection()
+            with conn.cursor() as cur:
+                cur.execute("""
+                    UPDATE tickets SET status='assigned', assigned_to=%s
+                    WHERE ticket_id=%s
+                """, (agent_id, ticket_id))
+        except Exception as e:
+            print(f"⚠️ Manual assign error: {e}")
+    else:
+        assign_ticket(ticket_id)
+    return jsonify({'success': True})
+
+@app.route('/api/admin/agents')
+def admin_agents():
+    from data.db import get_connection, is_db_available
+    if is_db_available():
+        try:
+            conn = get_connection()
+            with conn.cursor() as cur:
+                cur.execute("""
+                    SELECT a.agent_id, a.name, a.is_online,
+                           COUNT(t.ticket_id) as open_tickets
+                    FROM agents a
+                    LEFT JOIN tickets t ON t.assigned_to=a.agent_id AND t.status='assigned'
+                    GROUP BY a.agent_id, a.name, a.is_online
+                    ORDER BY a.name
+                """)
+                cols = ['agent_id','name','is_online','open_tickets']
+                return jsonify([dict(zip(cols, r)) for r in cur.fetchall()])
+        except Exception as e:
+            print(f"⚠️ Agents fetch error: {e}")
+    return jsonify([])
+
+@app.route('/api/admin/agent/login', methods=['POST'])
+def admin_agent_login():
+    from data.db import get_connection, is_db_available
+    data = request.get_json()
+    agent_id = data.get('agent_id')
+    password = data.get('password')
+    if is_db_available():
+        try:
+            conn = get_connection()
+            with conn.cursor() as cur:
+                cur.execute("SELECT name, password FROM agents WHERE agent_id=%s", (agent_id,))
+                row = cur.fetchone()
+                if row and row[1] == password:
+                    cur.execute("UPDATE agents SET is_online=TRUE, last_seen=NOW() WHERE agent_id=%s", (agent_id,))
+                    return jsonify({'success': True, 'name': row[0]})
+        except Exception as e:
+            print(f"⚠️ Agent login error: {e}")
+    return jsonify({'success': False})
+
+@app.route('/api/admin/agent/logout', methods=['POST'])
+def admin_agent_logout():
+    from data.db import get_connection, is_db_available
+    data = request.get_json()
+    agent_id = data.get('agent_id')
+    if is_db_available() and agent_id:
+        try:
+            conn = get_connection()
+            with conn.cursor() as cur:
+                cur.execute("UPDATE agents SET is_online=FALSE WHERE agent_id=%s", (agent_id,))
+        except Exception as e:
+            print(f"⚠️ Agent logout error: {e}")
+    return jsonify({'success': True})
+
+@app.route('/api/admin/escalation-config')
+def get_escalation_config_route():
+    from data.ticket_service import get_escalation_config
+    return jsonify(get_escalation_config())
+
+@app.route('/api/admin/escalation-config', methods=['POST'])
+def set_escalation_config_route():
+    from data.ticket_service import update_escalation_config
+    d = request.get_json()
+    update_escalation_config(
+        d.get('failed_response_limit', 5),
+        d.get('sentiment_threshold', 0.85),
+        d.get('escalate_on_negative', True),
+        d.get('escalate_on_keywords', [])
+    )
+    return jsonify({'success': True})
 
 if __name__ == '__main__':
     print("🚀 Starting Simple AI Assistant...")

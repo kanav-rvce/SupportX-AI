@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>SupportX AI — Admin Dashboard</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet"/>
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet"/>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='admin.css') }}"/>
+</head>
+<body>
+
+<!-- ── Sidebar ── -->
+<aside class="sidebar">
+  <div class="sidebar-logo">
+    <i class="fas fa-headset"></i>
+    <span>SupportX AI</span>
+  </div>
+  <nav class="sidebar-nav">
+    <a href="#" class="nav-item active" data-tab="overview">
+      <i class="fas fa-chart-line"></i><span>Overview</span>
+    </a>
+    <a href="#" class="nav-item" data-tab="chats">
+      <i class="fas fa-comments"></i><span>Conversations</span>
+      <span class="badge" id="chatBadge">0</span>
+    </a>
+    <a href="#" class="nav-item" data-tab="tickets">
+      <i class="fas fa-ticket-alt"></i><span>Tickets</span>
+      <span class="badge red" id="ticketBadge">0</span>
+    </a>
+    <a href="#" class="nav-item" data-tab="agents">
+      <i class="fas fa-users"></i><span>Live Agents</span>
+    </a>
+    <a href="#" class="nav-item" data-tab="settings">
+      <i class="fas fa-cog"></i><span>Settings</span>
+    </a>
+  </nav>
+  <div class="agent-login-panel">
+    <div class="agent-status-indicator" id="agentStatusDot"></div>
+    <div id="agentLoginArea">
+      <select id="agentSelect">
+        <option value="">Select Agent</option>
+        <option value="AGT001">Kanav</option>
+        <option value="AGT002">Varad</option>
+      </select>
+      <input type="password" id="agentPassword" placeholder="Password"/>
+      <button id="agentLoginBtn" onclick="agentLogin()">Go Online</button>
+    </div>
+    <div id="agentOnlineArea" style="display:none">
+      <span id="agentOnlineName"></span>
+      <button onclick="agentLogout()" class="logout-btn">Go Offline</button>
+    </div>
+  </div>
+</aside>
+
+<!-- ── Main ── -->
+<main class="main">
+
+  <!-- Header -->
+  <header class="dash-header">
+    <h1 id="tabTitle">Overview</h1>
+    <div class="header-right">
+      <span class="live-dot"></span>
+      <span id="liveCount">0 active users</span>
+    </div>
+  </header>
+
+  <!-- ── OVERVIEW TAB ── -->
+  <section class="tab-content active" id="tab-overview">
+    <div class="stats-grid">
+      <div class="stat-card">
+        <i class="fas fa-comments"></i>
+        <div><span class="stat-num" id="statTotal">0</span><span class="stat-label">Total Conversations</span></div>
+      </div>
+      <div class="stat-card green">
+        <i class="fas fa-check-circle"></i>
+        <div><span class="stat-num" id="statResolved">0</span><span class="stat-label">Bot Resolved</span></div>
+      </div>
+      <div class="stat-card red">
+        <i class="fas fa-ticket-alt"></i>
+        <div><span class="stat-num" id="statEscalated">0</span><span class="stat-label">Escalated / Open Tickets</span></div>
+      </div>
+      <div class="stat-card blue">
+        <i class="fas fa-clock"></i>
+        <div><span class="stat-num" id="statAvgTime">—</span><span class="stat-label">Active Now</span></div>
+      </div>
+    </div>
+    <!-- Sentiment breakdown row -->
+    <div class="stats-grid" style="margin-bottom:28px">
+      <div class="stat-card green">
+        <i class="fas fa-smile"></i>
+        <div><span class="stat-num" id="statPositive">0</span><span class="stat-label">Positive Messages</span></div>
+      </div>
+      <div class="stat-card red">
+        <i class="fas fa-frown"></i>
+        <div><span class="stat-num" id="statNegative">0</span><span class="stat-label">Negative Messages</span></div>
+      </div>
+      <div class="stat-card">
+        <i class="fas fa-meh"></i>
+        <div><span class="stat-num" id="statNeutral">0</span><span class="stat-label">Neutral Messages</span></div>
+      </div>
+      <div class="stat-card blue">
+        <i class="fas fa-percentage"></i>
+        <div><span class="stat-num" id="statResRate">—</span><span class="stat-label">Resolution Rate</span></div>
+      </div>
+    </div>
+    <div class="charts-row">
+      <div class="chart-card">
+        <h3>Sentiment Trend (Last 24h)</h3>
+        <canvas id="sentimentChart"></canvas>
+      </div>
+      <div class="chart-card">
+        <h3>Resolution Rate</h3>
+        <canvas id="resolutionChart"></canvas>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── CHATS TAB ── -->
+  <section class="tab-content" id="tab-chats">
+    <div class="tab-toolbar">
+      <input type="text" id="chatSearch" placeholder="Search sessions..." oninput="filterChats()"/>
+      <select id="chatFilter" onchange="filterChats()">
+        <option value="all">All</option>
+        <option value="escalated">Escalated</option>
+        <option value="active">Active</option>
+      </select>
+      <button class="btn-danger" onclick="deleteAllChats()">
+        <i class="fas fa-trash"></i> Delete All
+      </button>
+    </div>
+    <div class="chat-list" id="chatList"></div>
+  </section>
+
+  <!-- ── TICKETS TAB ── -->
+  <section class="tab-content" id="tab-tickets">
+    <div class="tab-toolbar">
+      <select id="ticketFilter" onchange="loadTickets()">
+        <option value="all">All Tickets</option>
+        <option value="open">Open</option>
+        <option value="assigned">Assigned</option>
+        <option value="resolved">Resolved</option>
+      </select>
+    </div>
+    <div class="ticket-list" id="ticketList"></div>
+  </section>
+
+  <!-- ── AGENTS TAB ── -->
+  <section class="tab-content" id="tab-agents">
+    <div class="agents-grid" id="agentsGrid"></div>
+  </section>
+
+  <!-- ── SETTINGS TAB ── -->
+  <section class="tab-content" id="tab-settings">
+    <div class="settings-card">
+      <h3>Escalation Settings</h3>
+      <p class="settings-desc">The bot will keep trying to help. Only escalate when these thresholds are crossed.</p>
+      <div class="setting-row">
+        <label>Escalate after <input type="number" id="cfgLimit" value="5" min="1" max="20"/> failed bot responses</label>
+      </div>
+      <div class="setting-row">
+        <label>
+          <input type="checkbox" id="cfgOnNegative" checked/>
+          Escalate on persistent NEGATIVE sentiment (confidence ≥ <input type="number" id="cfgThreshold" value="85" min="50" max="100"/>%)
+          AND ≥ 3 failed responses
+        </label>
+      </div>
+      <div class="setting-row">
+        <label>Escalate immediately if user says:</label>
+        <textarea id="cfgKeywords" rows="3">speak to human
+real person
+human agent
+talk to someone
+connect me to agent</textarea>
+      </div>
+      <button class="btn-primary" onclick="saveSettings()">
+        <i class="fas fa-save"></i> Save Settings
+      </button>
+      <span id="settingsSaved" style="display:none;color:#10b981;margin-left:12px">✅ Saved!</span>
+    </div>
+  </section>
+
+</main>
+
+<!-- ── Chat Detail Modal ── -->
+<div class="modal-overlay" id="chatModal" onclick="closeChatModal(event)">
+  <div class="modal">
+    <div class="modal-header">
+      <h3 id="modalTitle">Conversation</h3>
+      <div class="modal-actions">
+        <button class="btn-danger-sm" onclick="deleteSession(currentSessionId)">
+          <i class="fas fa-trash"></i> Delete
+        </button>
+        <button class="modal-close" onclick="closeChatModal()">✕</button>
+      </div>
+    </div>
+    <div class="modal-body" id="modalBody"></div>
+    <!-- Agent reply panel (only shown when agent is online and session is escalated) -->
+    <div class="agent-reply-panel" id="agentReplyPanel" style="display:none">
+      <div class="agent-reply-header">
+        <i class="fas fa-headset"></i> Reply as Support Agent
+      </div>
+      <div class="agent-reply-input">
+        <textarea id="agentReplyText" placeholder="Type your reply to the user..."></textarea>
+        <button onclick="sendAgentReply()"><i class="fas fa-paper-plane"></i></button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ── Ticket Notification Toast ── -->
+<div class="toast" id="toast" style="display:none">
+  <i class="fas fa-bell"></i>
+  <span id="toastMsg"></span>
+  <button onclick="dismissToast()">✕</button>
+</div>
+
+<script src="{{ url_for('static', filename='admin.js') }}"></script>
+</body>
+</html>

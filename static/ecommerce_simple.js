@@ -67,6 +67,8 @@ class SimpleChatWidget {
       this.socket.on("connect", () => {
         console.log("✅ Socket connected");
         this.updateConnectionStatus(true);
+        // Join session room so agent messages reach this client
+        this.socket.emit("join_session", { session_id: this.socket.id });
       });
 
       this.socket.on("disconnect", () => {
@@ -378,8 +380,12 @@ class SimpleChatWidget {
     this.isSending = false;
     this.handleInputChange();
 
-    // Add bot message to UI with sentiment info
-    this.addMessage(data.message, "bot", data.sentiment_detected);
+    // Determine sender type
+    const isAgent = data.is_agent === true;
+    const senderLabel = data.sender_label || (isAgent ? 'Support Agent' : 'SupportX AI');
+
+    // Add message to UI
+    this.addMessage(data.message, isAgent ? "agent" : "bot", data.sentiment_detected, senderLabel);
 
     // Show notification if widget is closed
     if (!this.isOpen) {
@@ -396,8 +402,8 @@ class SimpleChatWidget {
       }
     }
 
-    // Use browser TTS immediately if enabled
-    if (this.ttsEnabled) {
+    // Use browser TTS immediately if enabled (skip for agent messages)
+    if (this.ttsEnabled && !isAgent) {
       console.log("🔊 Using browser TTS for speech");
       this.speakMessage(data.message);
       this.hasSpokenWithBrowser = true;
@@ -460,29 +466,46 @@ class SimpleChatWidget {
     }
   }
 
-  addMessage(text, sender, sentimentData = null) {
+  addMessage(text, sender, sentimentData = null, senderLabel = null) {
     console.log(`💬 Adding ${sender} message:`, text);
 
     // Store last bot message for potential audio fallback
-    if (sender === "bot") {
+    if (sender === "bot" || sender === "agent") {
       this.lastBotMessage = text;
     }
 
     const messageDiv = document.createElement("div");
-    messageDiv.className = `chat-message ${sender}-message`;
+    messageDiv.className = `chat-message ${sender === "agent" ? "bot" : sender}-message`;
+    if (sender === "agent") messageDiv.classList.add("agent-message-human");
 
     const avatarDiv = document.createElement("div");
     avatarDiv.className = "message-avatar";
-    avatarDiv.innerHTML =
-      sender === "user"
-        ? '<i class="fas fa-user"></i>'
-        : '<i class="fas fa-headset"></i>';
+    if (sender === "user") {
+      avatarDiv.innerHTML = '<i class="fas fa-user"></i>';
+    } else if (sender === "agent") {
+      avatarDiv.innerHTML = '<i class="fas fa-user-tie"></i>';
+      avatarDiv.style.background = "#064e3b";
+    } else {
+      avatarDiv.innerHTML = '<i class="fas fa-headset"></i>';
+    }
 
     const contentDiv = document.createElement("div");
     contentDiv.className = "message-content";
 
+    // Show sender label for agent messages
+    if (sender === "agent" && senderLabel) {
+      const labelDiv = document.createElement("div");
+      labelDiv.className = "message-sender-label";
+      labelDiv.textContent = senderLabel;
+      labelDiv.style.cssText = "font-size:11px;color:#10b981;font-weight:600;margin-bottom:3px;";
+      contentDiv.appendChild(labelDiv);
+    }
+
     const bubbleDiv = document.createElement("div");
     bubbleDiv.className = "message-bubble";
+    if (sender === "agent") {
+      bubbleDiv.style.cssText = "background:#064e3b;border:1px solid #10b981;color:#d1fae5;";
+    }
 
     const textP = document.createElement("p");
     // Format message with markdown-like syntax

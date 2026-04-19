@@ -71,16 +71,59 @@ def create_schema():
             CREATE INDEX IF NOT EXISTS idx_orders_status   ON orders(status);
 
             CREATE TABLE IF NOT EXISTS sessions (
-                session_id          TEXT PRIMARY KEY,
-                user_name           TEXT,
-                persistent_entities JSONB  DEFAULT '{}',
-                conversation_history JSONB DEFAULT '[]',
-                communication_style TEXT   DEFAULT 'friendly',
-                user_tone           TEXT   DEFAULT 'neutral',
-                unresolved_issues   JSONB  DEFAULT '[]',
-                created_at          TIMESTAMPTZ DEFAULT NOW(),
-                last_activity       TIMESTAMPTZ DEFAULT NOW()
+                session_id           TEXT PRIMARY KEY,
+                user_name            TEXT,
+                persistent_entities  JSONB  DEFAULT '{}',
+                conversation_history JSONB  DEFAULT '[]',
+                communication_style  TEXT   DEFAULT 'friendly',
+                user_tone            TEXT   DEFAULT 'neutral',
+                unresolved_issues    JSONB  DEFAULT '[]',
+                sentiment_history    JSONB  DEFAULT '[]',
+                failed_bot_responses INTEGER DEFAULT 0,
+                is_escalated         BOOLEAN DEFAULT FALSE,
+                created_at           TIMESTAMPTZ DEFAULT NOW(),
+                last_activity        TIMESTAMPTZ DEFAULT NOW()
             );
+
+            CREATE TABLE IF NOT EXISTS agents (
+                agent_id   TEXT PRIMARY KEY,
+                name       TEXT NOT NULL,
+                password   TEXT NOT NULL,
+                is_online  BOOLEAN DEFAULT FALSE,
+                last_seen  TIMESTAMPTZ DEFAULT NOW()
+            );
+
+            CREATE TABLE IF NOT EXISTS tickets (
+                ticket_id      TEXT PRIMARY KEY,
+                session_id     TEXT REFERENCES sessions(session_id) ON DELETE CASCADE,
+                status         TEXT DEFAULT 'open',
+                assigned_to    TEXT REFERENCES agents(agent_id),
+                trigger_reason TEXT,
+                created_at     TIMESTAMPTZ DEFAULT NOW(),
+                resolved_at    TIMESTAMPTZ
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_tickets_status     ON tickets(status);
+            CREATE INDEX IF NOT EXISTS idx_tickets_session    ON tickets(session_id);
+            CREATE INDEX IF NOT EXISTS idx_sessions_escalated ON sessions(is_escalated);
+
+            CREATE TABLE IF NOT EXISTS escalation_config (
+                id                    SERIAL PRIMARY KEY,
+                failed_response_limit INTEGER DEFAULT 5,
+                sentiment_threshold   FLOAT   DEFAULT 0.85,
+                escalate_on_negative  BOOLEAN DEFAULT TRUE,
+                escalate_on_keywords  TEXT[]  DEFAULT ARRAY['speak to human','real person','human agent','talk to someone','connect me to agent']
+            );
+
+            INSERT INTO escalation_config (id)
+            VALUES (1)
+            ON CONFLICT (id) DO NOTHING;
+
+            INSERT INTO agents (agent_id, name, password, is_online)
+            VALUES
+                ('AGT001', 'Kanav',  'kanav123',  FALSE),
+                ('AGT002', 'Varad',  'varad123',  FALSE)
+            ON CONFLICT (agent_id) DO NOTHING;
         """)
     print("✅ PostgreSQL schema ready")
     return True
