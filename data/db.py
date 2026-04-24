@@ -1,12 +1,12 @@
 """
 PostgreSQL connection and schema management for SupportX AI
 Falls back to JSON if PostgreSQL is unavailable.
+Supports both local config and Railway's DATABASE_URL.
 """
 import os
 import json
 from pathlib import Path
 
-# Try to import psycopg2
 try:
     import psycopg2
     import psycopg2.extras
@@ -14,7 +14,10 @@ try:
 except ImportError:
     PSYCOPG2_AVAILABLE = False
 
-# DB config from .env or defaults (local dev)
+# Railway provides DATABASE_URL automatically — use it if present
+DATABASE_URL = os.getenv('DATABASE_URL')
+
+# Local dev fallback config
 DB_CONFIG = {
     'host':     os.getenv('DB_HOST', 'localhost'),
     'port':     int(os.getenv('DB_PORT', 5432)),
@@ -26,14 +29,16 @@ DB_CONFIG = {
 _connection = None
 
 def get_connection():
-    """Return a live psycopg2 connection, reconnecting if needed."""
     global _connection
     if not PSYCOPG2_AVAILABLE:
         return None
     try:
         if _connection is None or _connection.closed:
-            cfg = {k: v for k, v in DB_CONFIG.items() if v != ''}
-            _connection = psycopg2.connect(**cfg)
+            if DATABASE_URL:
+                _connection = psycopg2.connect(DATABASE_URL, sslmode='require')
+            else:
+                cfg = {k: v for k, v in DB_CONFIG.items() if v != ''}
+                _connection = psycopg2.connect(**cfg)
             _connection.autocommit = True
         return _connection
     except Exception as e:
