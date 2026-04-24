@@ -16,6 +16,9 @@ except ImportError:
 
 # Railway provides DATABASE_URL automatically — use it if present
 DATABASE_URL = os.getenv('DATABASE_URL')
+# Render gives postgres:// but psycopg2 needs postgresql://
+if DATABASE_URL and DATABASE_URL.startswith('postgres://'):
+    DATABASE_URL = DATABASE_URL.replace('postgres://', 'postgresql://', 1)
 
 # Local dev fallback config
 DB_CONFIG = {
@@ -35,7 +38,7 @@ def get_connection():
     try:
         if _connection is None or _connection.closed:
             if DATABASE_URL:
-                _connection = psycopg2.connect(DATABASE_URL, sslmode='require')
+                _connection = psycopg2.connect(DATABASE_URL)
             else:
                 cfg = {k: v for k, v in DB_CONFIG.items() if v != ''}
                 _connection = psycopg2.connect(**cfg)

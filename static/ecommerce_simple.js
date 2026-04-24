@@ -62,7 +62,7 @@ class SimpleChatWidget {
     console.log("🔌 Initializing Socket.IO...");
 
     try {
-      this.socket = io('http://localhost:5002');
+      this.socket = io(window.location.origin);
 
       this.socket.on("connect", () => {
         console.log("✅ Socket connected");
