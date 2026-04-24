@@ -138,7 +138,9 @@ body { font-family:'Inter',sans-serif; background:#0f172a; color:#e2e8f0; displa
 
 /* Agent reply panel */
 .agent-reply-panel { border-top:1px solid #334155; padding:16px 24px; }
-.agent-reply-header { font-size:12px; color:#10b981; font-weight:600; margin-bottom:10px; display:flex; align-items:center; gap:6px; }
+.agent-reply-header { font-size:12px; color:#10b981; font-weight:600; margin-bottom:10px; display:flex; align-items:center; gap:6px; justify-content:space-between; }
+.btn-resolve { padding:6px 12px; background:#10b981; color:#fff; border:none; border-radius:6px; cursor:pointer; font-size:12px; font-weight:600; display:flex; align-items:center; gap:5px; }
+.btn-resolve:hover { background:#059669; }
 .agent-reply-input { display:flex; gap:10px; }
 .agent-reply-input textarea { flex:1; padding:10px; background:#0f172a; border:1px solid #334155; border-radius:8px; color:#e2e8f0; font-size:13px; resize:none; height:60px; }
 .agent-reply-input button { padding:0 16px; background:#10b981; color:#fff; border:none; border-radius:8px; cursor:pointer; font-size:16px; }

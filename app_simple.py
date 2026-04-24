@@ -140,6 +140,10 @@ else:
     router_agent = None
     print("⚠️ Using fallback rule-based responses")
 
+# Track which sessions are currently handled by a human agent
+# { session_id: { 'agent_name': str, 'last_activity': float } }
+human_active_sessions = {}
+
 # Initialize LLMService ONCE at startup (not per-request)
 llm_service = None
 try:
@@ -751,6 +755,34 @@ def handle_user_message(data):
                 print(f"⚠️ Sentiment analysis error: {e}")
                 sentiment_analysis = {'analysis_available': False}
 
+        # ── Block bot if human agent is active on this session ───────────────
+        HUMAN_TIMEOUT_SECONDS = 300  # 5 minutes inactivity → hand back to bot
+        if session_id in human_active_sessions:
+            agent_info = human_active_sessions[session_id]
+            elapsed = time.time() - agent_info.get('last_activity', 0)
+            if elapsed < HUMAN_TIMEOUT_SECONDS:
+                # Human is active — store user message but don't respond with bot
+                if MEMORY_AVAILABLE and session_manager:
+                    sess = session_manager.get_session(session_id)
+                    sess.conversation_history.append({'user': message, 'timestamp': time.time()})
+                    session_manager.update_session(sess)
+                # Forward message to admin dashboard so agent sees it
+                socketio.emit('user_reply', {
+                    'session_id': session_id,
+                    'message': message
+                }, namespace='/')
+                print(f"👤 Human active on {session_id} — bot suppressed, forwarded to agent")
+                return
+            else:
+                # Agent timed out — hand back to bot
+                agent_name = agent_info.get('agent_name', 'Support Agent')
+                del human_active_sessions[session_id]
+                socketio.emit('bot_message', {
+                    'message': f"The support session with **{agent_name}** has ended due to inactivity. SupportX AI is back to help you!",
+                    'is_agent': False
+                }, room=session_id)
+                print(f"⏰ Agent timed out on {session_id} — handing back to bot")
+
         # ── Session history for Gemini context ───────────────────────────────
         session_history = []
         if MEMORY_AVAILABLE and session_manager:
@@ -964,13 +996,13 @@ def handle_agent_message(data):
     message    = data.get('message', '')
     if not session_id or not message:
         return
+    # Refresh agent activity timestamp
+    if session_id in human_active_sessions:
+        human_active_sessions[session_id]['last_activity'] = time.time()
     # Store agent message in session history
     if MEMORY_AVAILABLE and session_manager:
         sess = session_manager.get_session(session_id)
-        sess.conversation_history.append({
-            'agent': message,
-            'timestamp': time.time()
-        })
+        sess.conversation_history.append({'agent': message, 'timestamp': time.time()})
         session_manager.update_session(sess)
     # Forward to user's chat widget
     socketio.emit('bot_message', {
@@ -980,6 +1012,27 @@ def handle_agent_message(data):
     }, room=session_id)
     print(f"👤 Agent message sent to session {session_id}")
 
+@socketio.on('agent_resolve')
+def handle_agent_resolve(data):
+    """Agent marks the session as resolved — hand back to bot."""
+    session_id = data.get('session_id')
+    ticket_id  = data.get('ticket_id')
+    if not session_id:
+        return
+    agent_name = human_active_sessions.get(session_id, {}).get('agent_name', 'Support Agent')
+    # Remove from human-active
+    human_active_sessions.pop(session_id, None)
+    # Resolve ticket
+    if ticket_id and TICKET_SERVICE_AVAILABLE:
+        resolve_ticket(ticket_id)
+    # Notify user
+    socketio.emit('bot_message', {
+        'message': f"Your session with **{agent_name}** has been resolved. SupportX AI is back to help you with anything else!",
+        'is_agent': False
+    }, room=session_id)
+    socketio.emit('session_update', {})
+    print(f"✅ Session {session_id} resolved by {agent_name}, handed back to bot")
+
 @socketio.on('agent_takeover')
 def handle_agent_takeover(data):
     """Agent clicks 'Take Over' — notify the user they're now with a human."""
@@ -988,12 +1041,17 @@ def handle_agent_takeover(data):
     ticket_id   = data.get('ticket_id')
     if not session_id:
         return
+    # Mark this session as human-active (blocks bot responses)
+    human_active_sessions[session_id] = {
+        'agent_name':    agent_name,
+        'last_activity': time.time()
+    }
     # Mark ticket as assigned if ticket_id provided
     if ticket_id and TICKET_SERVICE_AVAILABLE:
         assign_ticket(ticket_id)
     # Notify the user in their chat widget
     socketio.emit('bot_message', {
-        'message': f"You're now connected to a human agent — **{agent_name}**. How can I help you?",
+        'message': f"You're now connected to our support agent — **{agent_name}**.",
         'is_agent': True,
         'sender_label': agent_name
     }, room=session_id)

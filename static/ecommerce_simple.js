@@ -819,6 +819,9 @@ class EcommercePage {
       case "cart":
         alert("Opening Shopping Cart");
         break;
+      case "admin":
+        window.open('/admin', '_blank');
+        break;
       default:
         alert(`Opening ${actionText} page`);
     }

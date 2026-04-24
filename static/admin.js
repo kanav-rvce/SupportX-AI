@@ -4,6 +4,7 @@ const socket = io();
 let currentAgentId   = null;
 let currentAgentName = null;
 let currentSessionId = null;
+let currentTicketId  = null;
 let sentimentChart   = null;
 let resolutionChart  = null;
 
@@ -240,6 +241,7 @@ async function loadTickets() {
 
 async function takeOverTicket(ticketId, sessionId) {
   if (!currentAgentId) { alert('You must be logged in as an agent to take over a ticket.'); return; }
+  currentTicketId = ticketId;
   // Emit agent_takeover so user gets notified
   socket.emit('agent_takeover', {
     ticket_id:  ticketId,
@@ -367,6 +369,20 @@ function sendAgentReply() {
   body.scrollTop = body.scrollHeight;
 }
 
+function resolveAndHandBack() {
+  if (!currentSessionId || !currentAgentId) return;
+  if (!confirm('Mark this session as resolved and hand back to the bot?')) return;
+  socket.emit('agent_resolve', {
+    session_id: currentSessionId,
+    ticket_id:  currentTicketId || null,
+    agent_id:   currentAgentId
+  });
+  closeChatModal();
+  loadTickets();
+  loadOverview();
+  showToast('✅ Session resolved — bot has taken over');
+}
+
 // ── Socket.IO events ──────────────────────────────────────────────────────────
 socket.on('new_ticket', data => {
   showToast(`🎫 New ticket: ${data.ticket_id} — ${data.trigger_reason}`);
@@ -384,6 +400,17 @@ socket.on('ticket_assigned', data => {
 
 socket.on('session_update', () => {
   loadOverview();
+});
+
+// User replied while agent modal is open — show it live
+socket.on('user_reply', data => {
+  if (data.session_id === currentSessionId) {
+    const body = document.getElementById('modalBody');
+    if (body) {
+      body.insertAdjacentHTML('beforeend', msgRow('user', data.message, Date.now()/1000));
+      body.scrollTop = body.scrollHeight;
+    }
+  }
 });
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
