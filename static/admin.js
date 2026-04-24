@@ -1,5 +1,31 @@
 // SupportX AI — Admin Dashboard
 
+// ── Admin login gate ──────────────────────────────────────────────────────────
+const ADMIN_CREDENTIALS = { username: 'admin', password: 'admin123' };
+
+function adminLogin() {
+  const user = document.getElementById('loginUser').value.trim();
+  const pass = document.getElementById('loginPass').value;
+  if (user === ADMIN_CREDENTIALS.username && pass === ADMIN_CREDENTIALS.password) {
+    document.getElementById('loginGate').style.display = 'none';
+    sessionStorage.setItem('adminAuth', '1');
+  } else {
+    document.getElementById('loginError').style.display = 'block';
+  }
+}
+
+// Allow Enter key on login form
+document.addEventListener('DOMContentLoaded', () => {
+  ['loginUser','loginPass'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('keydown', e => { if (e.key === 'Enter') adminLogin(); });
+  });
+  // If already authenticated this session, skip gate
+  if (sessionStorage.getItem('adminAuth') === '1') {
+    document.getElementById('loginGate').style.display = 'none';
+  }
+});
+
 const socket = io();
 let currentAgentId   = null;
 let currentAgentName = null;

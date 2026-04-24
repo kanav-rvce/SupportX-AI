@@ -491,6 +491,21 @@ def get_simple_response(message, session_history=None):
         else:
             return "🤔 I'd be happy to help! I can provide step-by-step guidance for:\n\n🎥 **Tech Setup** - GoPro, laptops, software\n📦 **Order Management** - Tracking, returns, refunds\n🛍️ **Shopping** - Product info, discounts, availability\n📚 **Campus Services** - Textbooks, supplies, delivery\n\nWhat specific topic would you like help with?"
     
+    # ── Human agent request — catch BEFORE Gemini/default ───────────────────
+    human_keywords = [
+        'talk to human', 'speak to human', 'human agent', 'real person',
+        'speak to agent', 'talk to agent', 'connect me to agent',
+        'want a human', 'need a human', 'i want human', 'get me a human',
+        'speak to someone', 'talk to someone', 'live agent', 'live support',
+        'human support', 'human help', 'real agent', 'actual person'
+    ]
+    if any(kw in message_lower for kw in human_keywords):
+        return (
+            "👤 **Connecting you to a support agent...**\n\n"
+            "I'm raising a support ticket right now. A human agent will be with you shortly.\n"
+            "Please hold on — they'll respond here in this chat."
+        )
+
     # ── Gemini LLM for anything not handled by rules above ───────────────────
     # Covers: general knowledge, technical questions, complex queries,
     # conversational messages, anything the rule-based system didn't catch.
@@ -1051,9 +1066,9 @@ def handle_agent_takeover(data):
         assign_ticket(ticket_id)
     # Notify the user in their chat widget
     socketio.emit('bot_message', {
-        'message': f"You're now connected to our support agent — **{agent_name}**.",
+        'message': "You're now connected to our **Support Agent**.",
         'is_agent': True,
-        'sender_label': agent_name
+        'sender_label': 'Support Agent'
     }, room=session_id)
     # Notify all admin dashboard clients
     socketio.emit('ticket_assigned', {
