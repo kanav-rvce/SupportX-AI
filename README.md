@@ -462,34 +462,6 @@ LOW_CONFIDENCE = 0.4                 # Route to general agent
 - ✅ Data Validation
 - ✅ Entity Resolution
 
-## 🚀 **Future Enhancements**
-
-### **Immediate (Easy)**
-- [ ] Add more FAQ entries
-- [ ] Expand product catalog
-- [ ] More customer data
-- [ ] Additional voice options
-- [ ] Dark mode UI
-
-### **Short-term (Medium)**
-- [ ] PostgreSQL database
-- [ ] User authentication
-- [ ] Admin dashboard
-- [ ] Analytics tracking
-- [ ] A/B testing
-
-### **Long-term (Complex)**
-- [ ] LLM Integration (GPT-4/Gemini)
-- [ ] RAG System (Vector Search)
-- [ ] Fine-tuned NLU Model
-- [ ] Multi-language Support
-- [ ] Voice Cloning
-- [ ] Recommendation Engine
-- [ ] Mobile App
-- [ ] Advanced Analytics
-- [ ] Automated Testing
-- [ ] Kubernetes Deployment
-
 ## 🤝 **Contributing**
 
 1. Fork the repository
@@ -503,33 +475,6 @@ LOW_CONFIDENCE = 0.4                 # Route to general agent
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
 
 ## 🙏 **Acknowledgments**
-
-- **RVCE** - R.V. College of Engineering for the campus store concept
-- **pyttsx3** - For Python 3.13 compatible TTS engine
-- **Vercel** - For seamless deployment platform
-
-## 📞 **Support & Contact**
-
-- **Live Demo:** [https://supportx-ai.vercel.app](https://supportx-ai.vercel.app)
-- **GitHub:** [https://github.com/kanav-rvce/SupportX-AI](https://github.com/kanav-rvce/SupportX-AI)
-- **Issues:** [GitHub Issues](https://github.com/kanav-rvce/SupportX-AI/issues)
-- **Discussions:** [GitHub Discussions](https://github.com/kanav-rvce/SupportX-AI/discussions)
-- **Email:** kanav.rvce@gmail.com & thevarad.bidada70@gmail.com
-
-## 🙏 **Acknowledgments**
-
-- **RVCE** - R.V. College of Engineering for the campus store concept
-- **Flask** - Excellent Python web framework
-- **Vercel** - Seamless deployment platform
-- **Web Speech API** - Browser-based voice capabilities
-
----
-
-**🎊 Built with ❤️ for RVCE Campus Store**
-
-**Enhancing student shopping experience with intelligent AI assistance!**
-
----
 
 ## 📊 **Project Stats**
 
