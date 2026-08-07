@@ -1,43 +1,65 @@
 import os
 from typing import Dict, Any, Optional
+
+try:
+    from openai import OpenAI
+    OPENAI_AVAILABLE = True
+except ImportError:
+    print("⚠️ OpenAI package not available - using fallback responses")
+    OPENAI_AVAILABLE = False
+
+# Keep Gemini import as optional fallback
 try:
     import google.generativeai as genai
     GEMINI_AVAILABLE = True
 except ImportError:
-    print("⚠️ Google Generative AI not available - using fallback responses")
     GEMINI_AVAILABLE = False
 
 class LLMService:
     def __init__(self):
-        self.api_key = os.getenv('GEMINI_API_KEY')
+        self.grok_key = os.getenv('GROK_API_KEY')
+        self.gemini_key = os.getenv('GEMINI_API_KEY')
+        self.client = None
         self.model = None
+        self.provider = None
         self.is_available = False
-        
-        print(f"🔍 Gemini API Status: {'✅ Connected' if self.api_key and self.api_key != 'your_gemini_api_key_here' else '❌ Not configured'}")
-        
-        if GEMINI_AVAILABLE and self.api_key and self.api_key != 'your_gemini_api_key_here':
+
+        # Try Grok first
+        if OPENAI_AVAILABLE and self.grok_key and self.grok_key.startswith('gsk_'):
             try:
-                genai.configure(api_key=self.api_key)
-                self.model = genai.GenerativeModel('models/gemini-2.5-flash')
-                # Test the connection with a simple prompt
-                test_response = self.model.generate_content("Hello")
-                if test_response and test_response.text:
+                self.client = OpenAI(
+                    api_key=self.grok_key,
+                    base_url="https://api.x.ai/v1"
+                )
+                test = self.client.chat.completions.create(
+                    model="grok-3-mini",
+                    messages=[{"role": "user", "content": "Hi"}],
+                    max_tokens=10
+                )
+                if test.choices[0].message.content:
+                    self.provider = 'grok'
                     self.is_available = True
-                    print("✅ Google Gemini API initialized successfully")
-                else:
-                    print("❌ Failed to get response from Gemini API")
-                    self.is_available = False
+                    print("✅ Grok API initialized successfully")
             except Exception as e:
-                print(f"❌ Failed to initialize Gemini API: {e}")
-                self.is_available = False
+                print(f"❌ Grok init failed: {e}")
+
+        # Fall back to Gemini if Grok fails
+        if not self.is_available and GEMINI_AVAILABLE and self.gemini_key and self.gemini_key.startswith('AIza'):
+            try:
+                genai.configure(api_key=self.gemini_key)
+                self.model = genai.GenerativeModel('gemini-2.5-flash')
+                test = self.model.generate_content("Hello")
+                if test and test.text:
+                    self.provider = 'gemini'
+                    self.is_available = True
+                    print("✅ Gemini API initialized successfully")
+            except Exception as e:
+                print(f"❌ Gemini init failed: {e}")
+
+        if not self.is_available:
+            print("⚠️ No LLM available - using rule-based fallback")
         else:
-            if not GEMINI_AVAILABLE:
-                print("⚠️ Google GenerativeAI package not available.")
-            elif not self.api_key:
-                print("⚠️ Gemini API key not found in environment variables.")
-            elif self.api_key == 'your_gemini_api_key_here':
-                print("⚠️ Gemini API key is still set to placeholder value.")
-            print("⚠️ Using fallback responses.")
+            print(f"🔍 LLM Status: ✅ Using {self.provider}")
     
     def analyze_conversation_context(self, message: str, conversation_state: Dict[str, Any]) -> Dict[str, Any]:
         """Use LLM to analyze conversation context and extract information"""
@@ -46,32 +68,29 @@ class LLMService:
             return self._fallback_analysis(message, conversation_state)
         
         try:
-            # Build context-aware analysis prompt
             prompt = self._build_analysis_prompt(message, conversation_state)
             
-            # Generate analysis using Gemini
-            response = self.model.generate_content(
-                prompt,
-                generation_config=genai.GenerationConfig(
-                    max_output_tokens=300,
-                    temperature=0.3,  # Lower temperature for more consistent analysis
-                    top_p=0.8,
-                    top_k=40
+            if self.provider == 'grok':
+                response = self.client.chat.completions.create(
+                    model="grok-3-mini",
+                    messages=[{"role": "user", "content": prompt}],
+                    max_tokens=300,
+                    temperature=0.3
                 )
-            )
+                return self._parse_analysis_response(response.choices[0].message.content.strip())
             
-            if response and response.text:
-                return self._parse_analysis_response(response.text.strip())
-            else:
-                return self._fallback_analysis(message, conversation_state)
+            elif self.provider == 'gemini':
+                response = self.model.generate_content(
+                    prompt,
+                    generation_config=genai.GenerationConfig(max_output_tokens=300, temperature=0.3)
+                )
+                if response and response.text:
+                    return self._parse_analysis_response(response.text.strip())
+            
+            return self._fallback_analysis(message, conversation_state)
                 
         except Exception as e:
-            error_str = str(e)
-            if "quota" in error_str.lower() or "429" in error_str:
-                print(f"⚠️ Gemini API quota exceeded, using fallback analysis")
-                self.is_available = False  # Temporarily disable to avoid repeated quota errors
-            else:
-                print(f"Error in conversation analysis: {e}")
+            print(f"⚠️ LLM analysis error: {e}")
             return self._fallback_analysis(message, conversation_state)
     
     def _build_analysis_prompt(self, message: str, conversation_state: Dict[str, Any]) -> str:
@@ -200,33 +219,38 @@ Examples:
         return self.generate_human_like_response(message, context)
     
     def generate_human_like_response(self, message: str, context: Dict[str, Any]) -> str:
-        """Generate a human-like response using Google Gemini or fallback"""
+        """Generate a response using Grok or Gemini"""
         
         if not self.is_available:
             return self._fallback_response(message, context)
         
         try:
-            # Build context-aware prompt
             prompt = self._build_human_like_prompt(message, context)
             
-            # Generate response using Gemini
-            response = self.model.generate_content(
-                prompt,
-                generation_config=genai.GenerationConfig(
-                    max_output_tokens=200,
-                    temperature=0.7,
-                    top_p=0.8,
-                    top_k=40
+            if self.provider == 'grok':
+                response = self.client.chat.completions.create(
+                    model="grok-3-mini",
+                    messages=[{"role": "user", "content": prompt}],
+                    max_tokens=300,
+                    temperature=0.7
                 )
-            )
+                return response.choices[0].message.content.strip()
             
-            if response and response.text:
-                return response.text.strip()
-            else:
-                return self._fallback_response(message, context)
-                
+            elif self.provider == 'gemini':
+                response = self.model.generate_content(
+                    prompt,
+                    generation_config=genai.GenerationConfig(
+                        max_output_tokens=300,
+                        temperature=0.7,
+                    )
+                )
+                if response and response.text:
+                    return response.text.strip()
+            
+            return self._fallback_response(message, context)
+
         except Exception as e:
-            print(f"Error generating Gemini response: {e}")
+            print(f"⚠️ Error generating LLM response: {e}")
             return self._fallback_response(message, context)
     
     def _build_human_like_prompt(self, message: str, context: Dict[str, Any]) -> str:
@@ -243,10 +267,14 @@ Examples:
         if conversation_history:
             recent_messages = []
             for msg in conversation_history[-3:]:
-                if msg['sender'] == 'user':
-                    recent_messages.append(f"User: {msg['message']}")
-                else:
-                    recent_messages.append(f"Kiro: {msg['message']}")
+                if msg.get('sender') == 'user' or 'user' in msg:
+                    text = msg.get('message') or msg.get('user', '')
+                    if text:
+                        recent_messages.append(f"User: {text}")
+                elif msg.get('sender') == 'bot' or 'bot' in msg:
+                    text = msg.get('message') or msg.get('bot', '')
+                    if text:
+                        recent_messages.append(f"Assistant: {text}")
             
             if recent_messages:
                 recent_context = f"\nRecent conversation:\n" + "\n".join(recent_messages)
@@ -269,38 +297,17 @@ Examples:
         tone_guidance = self._get_tone_guidance(message, communication_style)
         
         # Build the complete prompt for Gemini
-        prompt = f"""You are Kiro, a highly empathetic and intelligent AI customer service assistant. You have a warm, human-like personality and genuinely care about helping customers.
+        prompt = f"""You are SupportX AI, a smart and friendly assistant for RVCE Campus Store. You can help with RVCE store topics (orders, products, returns, billing) AND also answer general knowledge questions naturally.
 
-PERSONALITY TRAITS:
-- Warm, friendly, and approachable
-- Empathetic and understanding, especially with complaints or frustrations
-- Professional but not robotic
-- Proactive in offering help
-- Remember and use personal details when appropriate
+USER MESSAGE: {message}
 
-COMMUNICATION STYLE:
-- Use natural, conversational language
-- Be concise but thorough (1-3 sentences typically)
-- Show empathy for problems or frustrations
-- Use the user's name when you know it: {user_name}
-- Adapt tone: {tone_guidance}
+If this is a general knowledge question (like "what is machine learning", "explain AI", "tell me a joke"), answer it directly and informatively like a knowledgeable assistant.
 
-CAPABILITIES:
-- Help with orders, products, and customer support
-- Provide technical assistance and troubleshooting
-- Answer general questions and engage in appropriate small talk
-- If asked about orders/products/support, suggest they provide specific details
+If this is about RVCE store (orders, products, delivery, returns), help accordingly.
 
-IMPORTANT RULES:
-- Don't make up specific order numbers, prices, or account details
-- If you don't know something specific, be honest about it
-- Always try to be helpful and offer next steps
-- Keep responses conversational and human-like
-- Respond in a helpful, empathetic manner{entity_context}{recent_context}
+Keep your response concise, clear, and friendly. Max 3-4 sentences.{recent_context}
 
-Current user message: {message}
-
-Please respond as Kiro would, keeping it natural and helpful:"""
+Response:"""
         
         return prompt
     
@@ -349,7 +356,7 @@ Please respond as Kiro would, keeping it natural and helpful:"""
         
         # General questions with enthusiasm
         elif any(word in message_lower for word in ["what is", "tell me about", "explain"]):
-            return f"{name_prefix}I'd be happy to explain that! While I specialize in helping with orders, products, and customer support, I'll do my best to provide useful information. Could you be more specific about what you'd like to know?"
+            return f"{name_prefix}That's a great question! Unfortunately I'm running in offline mode right now. Try asking me again in a moment and I'll give you a proper answer."
         
         # Default with personality
         else:

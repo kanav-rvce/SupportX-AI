@@ -100,7 +100,7 @@ except ImportError as e:
 
 app = Flask(__name__)
 app.config['SECRET_KEY'] = 'dev-secret-key'
-socketio = SocketIO(app, cors_allowed_origins="*")
+socketio = SocketIO(app, cors_allowed_origins="*", async_mode='threading')
 
 # Initialize session manager with persistent storage
 if MEMORY_AVAILABLE:
@@ -248,6 +248,32 @@ def get_simple_response(message, session_history=None):
     message_lower = message.lower()
     message_upper = message.upper()
     
+    # ── EARLY GEMINI CHECK: Route general/conversational questions to Gemini ──
+    # Only keep rule-based handlers for clear RVCE store queries
+    rvce_keywords = ['order', 'track', 'return', 'refund', 'delivery', 
+                     'product', 'campus', 'rvce', 'gopro', 'laptop', 
+                     'billing', 'payment', 'discount', 'student', 'cust', 'ord']
+    
+    is_rvce_specific = any(w in message_lower for w in rvce_keywords)
+    # Also skip if it looks like an ID lookup (has digits)
+    has_id = any(c.isdigit() for c in message)
+    
+    if not is_rvce_specific and not has_id and llm_service and llm_service.is_available:
+        try:
+            context = {
+                'user_name': '',
+                'conversation_history': session_history or [],
+                'persistent_entities': {},
+                'communication_style': 'friendly',
+            }
+            response = llm_service.generate_human_like_response(message, context)
+            if response:
+                print(f"🤖 Gemini handled: '{message[:60]}'")
+                return response
+        except Exception as e:
+            print(f"⚠️ Gemini failed: {e}")
+    # ─────────────────────────────────────────────────────────────────────────
+    
     # Extract customer and order IDs from the message
     customer_ids, order_ids = extract_ids_from_message(message)
     
@@ -361,23 +387,26 @@ def get_simple_response(message, session_history=None):
             "Ask me about any specific product or category!"
         )
 
-    # What all can you help with (general)
+    # What all can you help with (general) - only for RVCE-specific capability questions
     if any(phrase in message_lower for phrase in [
         'what can you help', 'what all can you', 'what do you help',
-        'help me with what', 'what are your', 'what services'
-    ]):
-        return (
-            "👋 **Here's everything I can help you with:**\n\n"
-            "📦 **Order Tracking** - Track any order with its ID (e.g. ORD12345)\n"
-            "👤 **Customer Lookup** - Find customer details by ID (e.g. CUST0001)\n"
-            "↩️ **Returns & Refunds** - Process returns, check refund status\n"
-            "💰 **Billing** - Payment issues, double charges, invoices\n"
-            "🚚 **Delivery** - Campus delivery status and options\n"
-            "📚 **Products** - Books, electronics, campus essentials\n"
-            "🎓 **Student Discounts** - Offers and deals for RVCE students\n"
-            "🔧 **Tech Support** - GoPro, laptops, Smart TV, Microsoft Office\n\n"
-            "What would you like help with?"
-        )
+        'help me with what', 'what are your capabilities', 'what services',
+        'what can you do for me', 'what features'
+    ]) and any(word in message_lower for word in ['help', 'do', 'can', 'services', 'capabilities', 'features']):
+        # Don't catch general "what is" questions
+        if not any(phrase in message_lower for phrase in ['what is', 'what are', 'explain', 'tell me about', 'how does']):
+            return (
+                "👋 **Here's everything I can help you with:**\n\n"
+                "� **Order Tracking** - Track any order with its ID (e.g. ORD12345)\n"
+                "� **Customer Lookup** - Find customer details by ID (e.g. CUST0001)\n"
+                "↩️ **Returns & Refunds** - Process returns, check refund status\n"
+                "💰 **Billing** - Payment issues, double charges, invoices\n"
+                "🚚 **Delivery** - Campus delivery status and options\n"
+                "📚 **Products** - Books, electronics, campus essentials\n"
+                "🎓 **Student Discounts** - Offers and deals for RVCE students\n"
+                "🔧 **Tech Support** - GoPro, laptops, Smart TV, Microsoft Office\n\n"
+                "What would you like help with?"
+            )
 
     # ── END SMART MENU RESPONSES ──────────────────────────────────────────────
 
@@ -456,38 +485,49 @@ def get_simple_response(message, session_history=None):
         number = message.strip()
         return f"🔍 **Number Detected: {number}**\n\nI see you entered a number. This could be:\n\n📦 **Order ID?** Try: 'Track ORD{number}'\n👤 **Customer ID?** Try: 'Details of CUST{number.zfill(4)}'\n\n💡 **Examples:**\n• If it's an order: 'Track ORD{number}'\n• If it's a customer: 'Details of CUST{number.zfill(4)}'\n\n🤖 **Or just tell me:** 'This is my order number' or 'This is my customer ID'"
     if faq_data:
-        # First try exact phrase matching
-        for faq in faq_data:
-            faq_question = faq.get('question', '').lower()
-            if message_lower in faq_question or faq_question in message_lower:
-                return faq.get('answer', '')
+        # Skip FAQ matching for general knowledge questions - let Gemini handle those
+        is_general_knowledge = any(phrase in message_lower for phrase in [
+            'what is', 'what are', 'explain', 'tell me about', 'how does', 'how do',
+            'define', 'meaning of', 'difference between', 'why is', 'why are'
+        ]) and not any(w in message_lower for w in ['order', 'track', 'return', 'refund', 'delivery', 'product', 'campus', 'rvce', 'gopro', 'laptop', 'billing'])
         
-        # Then try keyword matching
-        message_words = set(message_lower.split())
-        best_match = None
-        best_score = 0
-        
-        for faq in faq_data:
-            faq_question = faq.get('question', '').lower()
-            faq_words = set(faq_question.split())
+        if not is_general_knowledge:
+            # First try exact phrase matching
+            for faq in faq_data:
+                faq_question = faq.get('question', '').lower()
+                if message_lower in faq_question or faq_question in message_lower:
+                    return faq.get('answer', '')
             
-            # Calculate match score
-            common_words = len(message_words.intersection(faq_words))
-            if common_words > best_score and common_words >= 2:  # At least 2 words match
-                best_score = common_words
-                best_match = faq
-        
-        if best_match:
-            return best_match.get('answer', '')
+            # Then try keyword matching
+            message_words = set(message_lower.split())
+            best_match = None
+            best_score = 0
+            
+            for faq in faq_data:
+                faq_question = faq.get('question', '').lower()
+                faq_words = set(faq_question.split())
+                
+                # Calculate match score
+                common_words = len(message_words.intersection(faq_words))
+                if common_words > best_score and common_words >= 2:  # At least 2 words match
+                    best_score = common_words
+                    best_match = faq
+            
+            if best_match:
+                return best_match.get('answer', '')
     
-    # Help and how-to questions
+    # Help and how-to questions — only for RVCE-specific topics, let Gemini handle general knowledge
     if any(word in message_lower for word in ['how', 'help', 'guide', 'tutorial', 'instructions', 'steps']):
+        print(f"🔍 TRACE: hit help/how handler for '{message}'")
         if any(word in message_lower for word in ['gopro', 'camera']):
             return "🎥 **GoPro Setup Help:**\n\n1️⃣ **Charge the device** - Ensure your GoPro is fully charged\n2️⃣ **Download GoPro app** - Get the latest GoPro app on your phone\n3️⃣ **Enable connectivity** - Turn on Bluetooth and WiFi on your phone\n4️⃣ **Follow pairing** - Use the in-app pairing instructions\n5️⃣ **Troubleshooting** - If issues persist, reset the camera by holding the mode button for 10 seconds\n\n📱 Need more help? Check the GoPro support section in our app!"
         elif any(word in message_lower for word in ['order', 'track', 'purchase']):
             return "📦 **How to Track Orders:**\n\n1️⃣ **Find your order ID** - Check your email confirmation (format: ORD12345)\n2️⃣ **Use chat command** - Type 'Track ORD12345' (replace with your order ID)\n3️⃣ **Check status** - I'll show you real-time order status\n4️⃣ **Get updates** - You'll see delivery progress and estimated time\n\n💡 **Example:** Try saying 'Track ORD54582' to see how it works!"
         elif any(word in message_lower for word in ['return', 'refund']):
             return "↩️ **How to Return Items:**\n\n1️⃣ **Get your order ID** - Find it in your email confirmation\n2️⃣ **Contact us** - Tell me your order ID and reason for return\n3️⃣ **Return approval** - I'll process your return request\n4️⃣ **Package item** - Use original packaging if possible\n5️⃣ **Drop off** - Bring to campus store or schedule pickup\n\n📋 **Return Policy:** 30 days for most items, 7 days for electronics"
+        # For general "how" questions not related to RVCE topics, fall through to Gemini below
+        elif not any(word in message_lower for word in ['order', 'track', 'return', 'refund', 'delivery', 'product', 'book', 'discount', 'campus', 'rvce']):
+            pass  # fall through to Gemini
         else:
             return "🤔 I'd be happy to help! I can provide step-by-step guidance for:\n\n🎥 **Tech Setup** - GoPro, laptops, software\n📦 **Order Management** - Tracking, returns, refunds\n🛍️ **Shopping** - Product info, discounts, availability\n📚 **Campus Services** - Textbooks, supplies, delivery\n\nWhat specific topic would you like help with?"
     
@@ -509,10 +549,12 @@ def get_simple_response(message, session_history=None):
     # ── Gemini LLM for anything not handled by rules above ───────────────────
     # Covers: general knowledge, technical questions, complex queries,
     # conversational messages, anything the rule-based system didn't catch.
+    print(f"🔍 DEBUG: Checking Gemini - llm_service exists: {llm_service is not None}, is_available: {llm_service.is_available if llm_service else False}")
+    
     if llm_service and llm_service.is_available:
         gemini_triggers = [
             # General knowledge
-            'what is', 'what are', 'explain', 'tell me about', 'how does',
+            'what is', 'what are', 'who is', 'who are', 'explain', 'tell me about', 'how does',
             'how do', 'how can', 'why', 'define', 'meaning of', 'difference between',
             # Technical / troubleshooting
             'not working', 'broken', 'error', 'issue', 'problem', 'fix',
@@ -525,8 +567,12 @@ def get_simple_response(message, session_history=None):
             'recommend', 'suggest', 'best', 'compare', 'which one',
         ]
         is_long_query = len(message_lower.split()) > 8
+        
+        # Check if triggers match
+        trigger_match = any(kw in message_lower for kw in gemini_triggers)
+        print(f"🔍 DEBUG: is_long_query: {is_long_query}, trigger_match: {trigger_match}, message: '{message}'")
 
-        if is_long_query or any(kw in message_lower for kw in gemini_triggers):
+        if is_long_query or trigger_match:
             try:
                 context = {
                     'user_name': '',

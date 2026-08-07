@@ -9,6 +9,7 @@ import os
 from dotenv import load_dotenv
 import threading
 from pathlib import Path
+from typing import Optional
 
 # Load environment variables from .env file
 load_dotenv()
@@ -302,7 +303,7 @@ dialogue_manager = DialogueStateManager()
 
 app = Flask(__name__)
 app.config['SECRET_KEY'] = 'dev-secret-key'
-socketio = SocketIO(app, cors_allowed_origins="*")
+socketio = SocketIO(app, cors_allowed_origins="*", async_mode='threading')
 
 # Initialize TTS engine in background
 initialize_tts_async()
@@ -323,7 +324,7 @@ print("🚀 Kiro AI Assistant with Human Conversation Flow")
 
 @app.route('/')
 def index():
-    return render_template('index.html')
+    return render_template('ecommerce_simple.html')
 
 @app.route('/ecommerce')
 def ecommerce():
@@ -590,4 +591,4 @@ if __name__ == '__main__':
     cleanup_thread = threading.Thread(target=cleanup_sessions, daemon=True)
     cleanup_thread.start()
     
-    socketio.run(app, debug=True, host='0.0.0.0', port=5000)
+    socketio.run(app, debug=True, host='0.0.0.0', port=5001)

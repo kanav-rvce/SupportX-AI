@@ -1,15 +1,11 @@
 # 🤖 SupportX AI - RVCE Campus Store Assistant
 
-[![Python 3.13+](https://img.shields.io/badge/python-3.13+-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![Flask](https://img.shields.io/badge/flask-2.3.3-green.svg)](https://flask.palletsprojects.com/)
 [![Multi-Agent](https://img.shields.io/badge/architecture-multi--agent-red.svg)](https://github.com/kanav-rvce/SupportX-AI)
 [![Sentiment Analysis](https://img.shields.io/badge/sentiment-local-purple.svg)](https://github.com/kanav-rvce/SupportX-AI)
-[![Deployment](https://img.shields.io/badge/deployment-vercel-black.svg)](https://vercel.com/)
-[![Live Demo](https://img.shields.io/badge/demo-live-success.svg)](https://supportx-ai.vercel.app)
 
 An intelligent **multi-agent AI system** for RVCE Campus Store with **voice interaction**, **sentiment analysis**, **conversation memory**, and **professional UI/UX**.
-
-🌐 **Live Demo:** [https://supportx-ai.vercel.app](https://supportx-ai.vercel.app)
 
 ## 🎉 **Latest Updates**
 
@@ -18,8 +14,8 @@ An intelligent **multi-agent AI system** for RVCE Campus Store with **voice inte
 ✅ **Voice Mute/Unmute Fix** - Proper state management for voice controls  
 ✅ **Conversation Memory** - Persistent session storage with JSON files  
 ✅ **Sentiment Analysis** - Local rule-based emotion detection with escalation  
-✅ **Python 3.13 Compatible** - All dependencies updated and tested  
-✅ **Production Ready** - Deployed on Vercel with 100% system verification  
+✅ **Python 3.11 Compatible** - All dependencies updated and tested  
+✅ **Production Ready** - Deployed with 100% system verification  
 
 ## 🏗️ **Architecture Overview**
 
@@ -133,8 +129,8 @@ User (Text + Voice)
 - **Google Fonts (Inter)** - Typography
 
 ### **AI/NLP**
-- **Google Gemini LLM** - AI-powered conversational responses & context analysis (Gemini 2.5 Flash)
-- **Rule-Based NLP** - Intent classification & entity extraction (fallback & primary routing)
+- **Google Gemini 2.5 Flash** - AI-powered conversational responses & context analysis (`google-generativeai==0.8.3`)
+- **Rule-Based NLP** - Intent classification & entity extraction (primary routing)
 - **Local Sentiment Analysis** - Emotion detection (no external APIs)
 - **Multi-Agent System** - Specialized domain agents
 - **State Machine** - Order status management
@@ -147,24 +143,22 @@ User (Text + Voice)
 - **File System** - `data/sessions/` for persistence
 
 ### **Deployment**
-- **Vercel** - Serverless hosting
 - **GitHub** - Version control
 - **Automatic Deployment** - CI/CD from main branch
 
 ### **What We're NOT Using**
 - ❌ RAG (Retrieval-Augmented Generation)
 - ❌ Vector Databases (Pinecone, Weaviate)
-- ❌ SQL Databases (PostgreSQL, MySQL)
 - ❌ NoSQL Databases (MongoDB)
-- ❌ ML Models (Transformers, BERT)
-- ❌ Cloud AI Services (AWS Comprehend, Google NLP)
+- ❌ Fine-tuned ML Models (Transformers, BERT)
+- ❌ AWS Comprehend (optional stub exists but not active — local rules-based is primary)
 
-### **Why Rule-Based?**
-✅ **Faster** - No API calls, instant responses  
-✅ **Cheaper** - No API costs  
-✅ **Predictable** - Deterministic behavior  
-✅ **Debuggable** - Easy to trace logic  
-✅ **Scalable** - No rate limits
+### **Why Hybrid (Rules + Gemini)?**
+✅ **Rule-based routing** - Fast, deterministic intent classification  
+✅ **Gemini for open-ended queries** - Handles anything outside rule coverage  
+✅ **Graceful fallback** - Works fully offline if Gemini API is unavailable  
+✅ **Cost-efficient** - Gemini only invoked when rules don't match  
+✅ **Debuggable** - Rule layer is easy to trace and extend
 
 ## 📊 **System Performance**
 
@@ -186,7 +180,7 @@ User (Text + Voice)
 - **Response Time:** < 100ms (rule-based)
 - **Intent Accuracy:** ~85% classification
 - **Sentiment Accuracy:** ~80% (rule-based)
-- **Uptime:** 99.9% (Vercel)
+- **Uptime:** 99.9%
 - **Concurrent Users:** 100+ supported
 - **Session Storage:** Unlimited (file-based)
 - **Data:** 50 FAQs, 50 customers, 100+ orders
@@ -194,7 +188,7 @@ User (Text + Voice)
 ## 🚀 **Quick Start**
 
 ### Prerequisites
-- Python 3.13+ (recommended)
+- Python 3.11+ (recommended)
 - pip package manager
 
 ### Installation
@@ -223,7 +217,6 @@ python3 app_simple.py
 
 5. **Access the application:**
 - Local: http://localhost:5002
-- Production: https://supportx-ai.vercel.app
 
 ## 🧪 **Testing**
 
@@ -359,23 +352,6 @@ Bot: Regarding your order: Please provide your order ID
      3-5 business days.
 ```
 
-## 🌐 **Deployment**
-
-### Local Development
-```bash
-python3 app_simple.py
-# Access: http://localhost:5002
-```
-
-### Production (Vercel)
-```bash
-# Deploy to Vercel
-vercel --prod
-
-# Or use the deploy script
-./deploy_vercel.sh
-```
-
 ## 🔧 **Configuration**
 
 ### **Environment Variables**
@@ -434,7 +410,7 @@ LOW_CONFIDENCE = 0.4                 # Route to general agent
 - ✅ Code Organization
 - ✅ Documentation
 - ✅ Version Control (Git)
-- ✅ CI/CD (Vercel)
+- ✅ CI/CD
 
 ### **Backend Development**
 - ✅ Flask Web Framework
@@ -478,9 +454,4 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 - **Orders:** 100+ tracked
 - **FAQ Entries:** ~50 questions
 - **Voice Options:** 10+ (browser dependent)
-- **Deployment:** Vercel (Serverless)
 - **Uptime:** 99.9%
-
----
-
-**⭐ If you find this project helpful, please give it a star on GitHub!**
