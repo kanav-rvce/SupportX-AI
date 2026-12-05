@@ -36,7 +36,6 @@ logs/
 
 # Session data
 data/sessions/
-memory/
 
 # Test coverage
 .coverage
