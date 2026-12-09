@@ -89,12 +89,18 @@ A state machine tracks order lifecycle (In Transit, Delivered, Returned) and a d
 
 An admin panel lists open tickets, and a sentiment dashboard shows per-session emotional trajectory.
 
-### Admin and sentiment tooling
-![Admin access login](docs/screenshots/admin.png)
-*Admin console behind a login gate; the blurred overview shows conversation, resolution and ticket KPIs.*
+### Admin panel
+![Admin overview: conversation KPIs, sentiment counters and resolution-rate chart](docs/screenshots/admin-overview.png)
+*Overview: total conversations, bot-resolved vs escalated, open tickets, live users and a resolution-rate chart, backed by PostgreSQL.*
 
-![Sentiment analysis dashboard](docs/screenshots/sentiment-dashboard.png)
-*Sentiment test bench: paste a message and see its classification. It runs the local rules-based engine; the "Amazon Comprehend" label is legacy UI text.*
+![Admin conversations list with escalation badges](docs/screenshots/admin-conversations.png)
+*Conversations: searchable session history with per-session sentiment and escalation badges.*
+
+![Admin ticket queue](docs/screenshots/admin-tickets.png)
+*Tickets: escalations created automatically (reason, agent, timestamps) with View Chat and Resolve actions for human agents.*
+
+![Admin escalation settings](docs/screenshots/admin-settings.png)
+*Settings: configurable escalation thresholds (failed responses, sentiment confidence) and immediate-handoff phrases.*
 
 ## Data
 
