@@ -100,6 +100,11 @@ class SimpleChatWidget {
   initializeEventListeners() {
     console.log("🎧 Setting up event listeners...");
 
+    // Open chat widget via URL (?chat=open) — deep link support
+    if (new URLSearchParams(window.location.search).get("chat") === "open") {
+      this.openChatWidget();
+    }
+
     // Chat button - toggle widget
     this.elements.chatButton.addEventListener("click", () => {
       console.log("🖱️ Chat button clicked");

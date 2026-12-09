@@ -12,6 +12,9 @@ Campus store support queues are dominated by a handful of repetitive intents —
 
 SupportX AI is a full-stack assistant that fixes each of those gaps deliberately: store intents are answered deterministically from a real order database, every turn is stored in a persistent session, and the response tone adapts to detected sentiment — with a Gemini LLM as the fallback layer for everything the rules do not cover.
 
+![SupportX AI chat widget embedded in the RVCE campus storefront](docs/screenshots/chat-widget.png)
+*The assistant embedded in the storefront: quick actions, voice input/mute, live connection status.*
+
 **Contents:** [Problem](#the-problem) · [Highlights](#highlights) · [Architecture](#architecture) · [Conversation pipeline](#conversation-pipeline) · [Sentiment and escalation](#sentiment-and-escalation) · [Data](#data) · [Voice](#voice) · [Setup](#getting-started) · [Testing](#running-the-test-suite) · [Project structure](#project-structure) · [Limitations](#scope-and-limitations)
 
 ## The problem
@@ -24,6 +27,10 @@ SupportX AI is a full-stack assistant that fixes each of those gaps deliberately
 | Cannot answer anything outside scripted intents | Gemini LLM handles open-ended queries, invoked only when rules do not match |
 | One monolithic response function | Five specialised agents behind a router with confidence-based selection |
 | Page refresh to see replies | Socket.IO streams responses, typing indicators, and status in real time |
+
+### Storefront
+![Shop @RVCE storefront](docs/screenshots/storefront.png)
+*The campus-store frontend the assistant serves, with an unread-message badge on the chat launcher.*
 
 ## Highlights
 
@@ -81,6 +88,13 @@ A state machine tracks order lifecycle (In Transit, Delivered, Returned) and a d
 | Insult detection | Immediate empathetic de-escalation, no argumentative replies |
 
 An admin panel lists open tickets, and a sentiment dashboard shows per-session emotional trajectory.
+
+### Admin and sentiment tooling
+![Admin access login](docs/screenshots/admin.png)
+*Admin console behind a login gate; the blurred overview shows conversation, resolution and ticket KPIs.*
+
+![Sentiment analysis dashboard](docs/screenshots/sentiment-dashboard.png)
+*Sentiment test bench: paste a message and see its classification. It runs the local rules-based engine; the "Amazon Comprehend" label is legacy UI text.*
 
 ## Data
 
