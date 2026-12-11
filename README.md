@@ -233,7 +233,6 @@ Run from the repository root (the scripts resolve `datasets/` relative to the wo
 PYTHONPATH=. .venv/bin/python tests/comprehensive_system_test.py      # full integration sweep
 PYTHONPATH=. .venv/bin/python tests/test_order_id_extraction_fix.py  # entity extraction
 PYTHONPATH=. .venv/bin/python tests/test_sentiment_insults.py        # sentiment and escalation
-PYTHONPATH=. .venv/bin/python tests/test_conversation_memory.py      # session persistence
 ```
 
 `comprehensive_system_test.py` should report 52/52 passing. The suite covers order tracking, customer lookup, memory continuity, sentiment thresholds, and the escalation flow across the scenario scripts in `tests/`.
