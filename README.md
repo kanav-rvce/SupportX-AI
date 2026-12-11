@@ -263,5 +263,3 @@ docs/dev-notes/      Development logs from each build phase
 - Voice input depends on browser support (Chrome/Edge); Safari and Firefox vary.
 - The LLM layer sends conversation context to Google's API (or Groq/xAI on failover), so privacy-sensitive deployments should keep it disabled.
 - The LLM cannot browse the web, so live data such as weather, news and prices is not available.
-
-Built as an Experiential Learning project for the RVCE Campus Store domain.
