@@ -7,7 +7,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet"/>
   <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet"/>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-  <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
+  <script src="/static/vendor/socket.io.min.js"></script>
   <link rel="stylesheet" href="{{ url_for('static', filename='admin.css') }}"/>
 </head>
 <body>
@@ -186,15 +186,14 @@
   <section class="tab-content" id="tab-settings">
     <div class="settings-card">
       <h3>Escalation Settings</h3>
-      <p class="settings-desc">The bot will keep trying to help. Only escalate when these thresholds are crossed.</p>
+      <p class="settings-desc">The bot answers everything it can. It only escalates when the customer keeps pressing for help on an order or issue, or asks for a human.</p>
       <div class="setting-row">
-        <label>Escalate after <input type="number" id="cfgLimit" value="5" min="1" max="20"/> failed bot responses</label>
+        <label>Escalate after <input type="number" id="cfgLimit" value="3" min="1" max="20"/> pressing messages in a row (insisting, repeating, urgent follow-ups)</label>
       </div>
       <div class="setting-row">
         <label>
           <input type="checkbox" id="cfgOnNegative" checked/>
-          Escalate on persistent NEGATIVE sentiment (confidence ≥ <input type="number" id="cfgThreshold" value="85" min="50" max="100"/>%)
-          AND ≥ 3 failed responses
+          Count strongly NEGATIVE messages (confidence ≥ <input type="number" id="cfgThreshold" value="85" min="50" max="100"/>%) as pressing, when about an order or issue
         </label>
       </div>
       <div class="setting-row">

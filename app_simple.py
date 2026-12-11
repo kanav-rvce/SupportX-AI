@@ -3,6 +3,7 @@ from flask_socketio import SocketIO, emit, join_room
 import json
 import time
 import os
+import re
 from dotenv import load_dotenv
 
 # Load environment variables
@@ -23,7 +24,7 @@ try:
         should_escalate, create_ticket, assign_ticket, resolve_ticket,
         get_open_tickets, get_escalation_config, update_escalation_config,
         increment_failed_count, reset_failed_count, get_failed_count,
-        get_retry_message
+        get_retry_message, detect_pressure
     )
     TICKET_SERVICE_AVAILABLE = True
     print("✅ Ticket service imported successfully")
@@ -225,11 +226,7 @@ def get_enhanced_response_with_sentiment(message, sentiment_analysis, session_hi
     if (tone_adjustment == 'empathetic' or tone_adjustment == 'urgent_empathetic') and sentiment == 'NEGATIVE':
         # Add empathetic prefix for negative sentiment
         empathetic_prefix = "I understand this must be frustrating for you. "
-        if should_escalate or tone_adjustment == 'urgent_empathetic':
-            escalation_note = "\n\n🚨 **Priority Support**: I'm flagging this for immediate attention from our support team."
-            base_response = empathetic_prefix + base_response + escalation_note
-        else:
-            base_response = empathetic_prefix + base_response
+        base_response = empathetic_prefix + base_response
     
     elif tone_adjustment == 'enthusiastic' and sentiment == 'POSITIVE':
         # Add enthusiastic elements for positive sentiment
@@ -243,37 +240,95 @@ def get_enhanced_response_with_sentiment(message, sentiment_analysis, session_hi
     
     return base_response
 
+STORE_INTENT_RE = re.compile(
+    r"\b(orders?|ord\d*|track(?:ing)?|returns?|returned|refunds?|refunded|cancel(?:l?ed|lation|s)?|"
+    r"deliver(?:y|ed|ies)|shipping|shipment|parcel|package|products?|campus|rvce|store|gopro|"
+    r"billing|bill|invoice|payments?|charged|discounts?|students?|cust\d*|customers?|tickets?|"
+    r"tech(?:nical)? support)\b")
+GREETING_RE = re.compile(
+    r"^\s*(?:hello|hi+|hey+|hola|namaste|good (?:morning|afternoon|evening))\b[\s!.,]*(?:there|team|bot|supportx(?: ai)?)?[\s!.]*$",
+    re.IGNORECASE)
+GREETING_REPLY = ("Hello! I'm SupportX AI, your RVCE Campus Store assistant! I can help you with:\n\n"
+                  "📦 Order tracking (provide order ID like ORD12345)\n👤 Customer details (provide customer ID like CUST0001)\n"
+                  "↩️ Returns and refunds\n💰 Billing questions\n📚 Textbooks and study materials\n💻 Electronics and gadgets\n"
+                  "🎓 Student discounts\n🔧 Technical support (GoPro, laptops, software)\n\n"
+                  "You can also ask me general questions. What can I assist you with today?")
+CAPABILITY_RE = re.compile(
+    r"\b(?:what (?:can|do|all can) you (?:do|help)|what are your (?:capabilities|features)|"
+    r"your capabilities|how can you help|what (?:can|do) you (?:do|offer))\b", re.IGNORECASE)
+CAPABILITY_REPLY = ("👋 **Here's what I can help you with:**\n\n"
+                    "📦 **Order tracking**: share an order ID (e.g. ORD54582)\n"
+                    "👤 **Customer lookup**: share a customer ID (e.g. CUST0001)\n"
+                    "↩️ **Returns & refunds**: status and how to start one\n"
+                    "💰 **Billing**: payment issues, double charges, invoices\n"
+                    "🚚 **Delivery**: campus delivery status\n"
+                    "📚 **Products & student discounts**\n"
+                    "🔧 **Tech support**: GoPro, laptops, Smart TV, Microsoft Office\n\n"
+                    "💬 I can also answer general questions, like explaining a concept, writing code or giving advice.\n\n"
+                    "What would you like help with?")
+ID_LIKE_RE = re.compile(r"\b(?:ord|cust)\s*\d+\b|\b\d{4,6}\b", re.IGNORECASE)
+
+
+def fmt_amount(value):
+    """₹19,262 for whole amounts, ₹19,262.50 otherwise."""
+    value = float(value or 0)
+    return f"₹{value:,.0f}" if value == int(value) else f"₹{value:,.2f}"
+
+
+def build_store_context(message, session_history=None):
+    """DB facts about any order mentioned in this message or the last few turns, so follow-ups like
+    "I still haven't got it" are answered from real data instead of guesses."""
+    texts = [message] + [m.get(k, '') for m in (session_history or [])[-4:] if isinstance(m, dict) for k in ('user',)]
+    seen, lines = [], []
+    for t in texts:
+        for oid in re.findall(r'ORD\d+', (t or '').upper()):
+            if oid in seen or len(seen) >= 3:
+                continue
+            seen.append(oid)
+            order, customer = find_order_by_id(oid)
+            if order:
+                lines.append(f"{oid}: status={order.get('status')}, product={order.get('product')}, "
+                             f"amount={fmt_amount(order.get('amount'))}, payment={order.get('payment_mode')}, "
+                             f"platform={order.get('platform')}, customer={order.get('customer_name')}")
+    return "\n".join(lines)
+
+
+def ask_llm(message, session_history=None):
+    """Ask the LLM like a general-purpose assistant. Returns None if it fails (caller falls back to rules)."""
+    try:
+        # None when every provider failed, so the rule-based chain still gets a chance
+        response = llm_service.answer_general(message, {
+            'conversation_history': session_history or [],
+            'store_context': build_store_context(message, session_history),
+        })
+        if response:
+            print(f"🤖 LLM ({llm_service.provider}) handled: '{message[:60]}'")
+            return response
+    except Exception as e:
+        print(f"⚠️ LLM failed: {e}")
+    return None
+
+
 def get_simple_response(message, session_history=None):
     """Enhanced rule-based responses for RVCE Campus Store with order/customer lookup"""
     message_lower = message.lower()
     message_upper = message.upper()
     
-    # ── EARLY GEMINI CHECK: Route general/conversational questions to Gemini ──
-    # Only keep rule-based handlers for clear RVCE store queries
-    rvce_keywords = ['order', 'track', 'return', 'refund', 'delivery', 
-                     'product', 'campus', 'rvce', 'gopro', 'laptop', 
-                     'billing', 'payment', 'discount', 'student', 'cust', 'ord']
-    
-    is_rvce_specific = any(w in message_lower for w in rvce_keywords)
-    # Also skip if it looks like an ID lookup (has digits)
-    has_id = any(c.isdigit() for c in message)
-    
-    if not is_rvce_specific and not has_id and llm_service and llm_service.is_available:
-        try:
-            context = {
-                'user_name': '',
-                'conversation_history': session_history or [],
-                'persistent_entities': {},
-                'communication_style': 'friendly',
-            }
-            response = llm_service.generate_human_like_response(message, context)
-            if response:
-                print(f"🤖 Gemini handled: '{message[:60]}'")
-                return response
-        except Exception as e:
-            print(f"⚠️ Gemini failed: {e}")
+    # ── Route: store/database questions use the rules + DB; everything else goes to the LLM ──
+    # Word-boundary matching: the old substring check treated "ord" inside "word"/"according"
+    # (and "cust" inside "customize") as store questions, so general questions got canned replies.
+    if GREETING_RE.match(message):
+        return GREETING_REPLY
+    if CAPABILITY_RE.search(message):
+        return CAPABILITY_REPLY
+    is_store_query = bool(STORE_INTENT_RE.search(message_lower)) or bool(ID_LIKE_RE.search(message))
+
+    if not is_store_query and llm_service and llm_service.is_available:
+        response = ask_llm(message, session_history)
+        if response:
+            return response
     # ─────────────────────────────────────────────────────────────────────────
-    
+
     # Extract customer and order IDs from the message
     customer_ids, order_ids = extract_ids_from_message(message)
     
@@ -302,7 +357,7 @@ def get_simple_response(message, session_history=None):
             return response
         else:
             return (f"❌ Sorry, I couldn't find customer **{customer_id}** in our records.\n\n"
-                    "💡 Customer IDs are in the format **CUST0001** to **CUST0050**.\n"
+                    "💡 Customer IDs are in the format **CUST0001** to **CUST0200**.\n"
                     "Example: *'Details of CUST0001'*")
     
     # Handle specific order lookup
@@ -311,27 +366,33 @@ def get_simple_response(message, session_history=None):
         order, customer = find_order_by_id(order_id)
         
         if order and customer:
-            status_emoji = "🚚" if order.get('status') == 'In Transit' else "✅" if order.get('status') == 'Delivered' else "↩️" if order.get('status') == 'Returned' else "📦"
-            
+            status = order.get('status')
+            status_emoji = {'In Transit': '🚚', 'Delivered': '✅', 'Returned': '↩️', 'Refunded': '💸',
+                            'Cancelled': '🚫', 'Returnable': '📦', 'Awaiting Response': '⏳'}.get(status, '📦')
+
             response = f"📦 **Order Details for {order_id}:**\n\n"
-            response += f"{status_emoji} **Status:** {order.get('status')}\n"
+            response += f"{status_emoji} **Status:** {status}\n"
             response += f"🛍️ **Product:** {order.get('product')}\n"
-            response += f"💰 **Amount:** ₹{order.get('amount', 0):,}\n"
+            response += f"💰 **Amount:** {fmt_amount(order.get('amount'))}\n"
             response += f"💳 **Payment:** {order.get('payment_mode')}\n"
             response += f"🏪 **Platform:** {order.get('platform')}\n"
             response += f"👤 **Customer:** {customer.get('name')} ({customer.get('customer_id')})\n\n"
-            
-            if order.get('status') == 'In Transit':
-                response += "🚚 Your order is on the way! You'll receive updates as it progresses."
-            elif order.get('status') == 'Delivered':
-                response += "✅ Great! Your order has been delivered successfully."
-            elif order.get('status') == 'Returned':
-                response += "↩️ This order has been returned. If you need a refund update, let me know!"
+
+            response += {
+                'In Transit': "🚚 Your order is on the way! You'll receive updates as it progresses.",
+                'Delivered': "✅ Great! Your order has been delivered successfully.",
+                'Returned': "↩️ This order has been returned. If you need a refund update, let me know!",
+                'Refunded': f"💸 The refund of {fmt_amount(order.get('amount'))} for this order has been processed "
+                            f"to your original payment method. Banks usually take 3-5 business days to show it.",
+                'Cancelled': "🚫 This order was cancelled. If you were charged, the amount is refunded within 3-5 business days.",
+                'Returnable': "📦 This order is delivered and still eligible for return. Tell me if you'd like to start one.",
+                'Awaiting Response': "⏳ We're waiting on a response regarding this order. Please reply here with the details.",
+            }.get(status, "")
             
             return response
         else:
             # Suggest valid order IDs
-            return f"❌ Sorry, I couldn't find order {order_id} in our RVCE campus store records.\n\n💡 **Please check the order ID and try again.**\n\n📋 **Valid order ID examples:**\n• ORD54582 (Groceries - In Transit)\n• ORD63640 (Shoes - Delivered)\n• ORD90495 (Burger - Delivered)\n• ORD82776 (Burger - Returned)\n\n🔍 **Tip:** Order IDs are usually in your email confirmation. Make sure to include 'ORD' before the numbers!"
+            return f"❌ Sorry, I couldn't find order {order_id} in our RVCE campus store records.\n\n💡 **Please check the order ID and try again.**\n\n📋 **Valid order ID examples:**\n• ORD54582 (Groceries - In Transit)\n• ORD63640 (Shoes - Delivered)\n• ORD90495 (Burger - Returned)\n• ORD96616 (Headphones - Refunded)\n• ORD82776 (Burger - Returned)\n\n🔍 **Tip:** Order IDs are usually in your email confirmation. Make sure to include 'ORD' before the numbers!"
     
     # ── SMART MENU RESPONSES ──────────────────────────────────────────────────
     # Detect "what can you help with" type questions for each category
@@ -340,8 +401,7 @@ def get_simple_response(message, session_history=None):
     if any(phrase in message_lower for phrase in [
         'tech support', 'technical support', 'what tech', 'tech help',
         'what technical', 'technical help', 'what support', 'support options',
-        'what can you help', 'what all', 'what do you', 'what can you do',
-        'capabilities', 'features', 'options', 'menu', 'list'
+        'options', 'menu', 'list'
     ]):
         return (
             "🔧 **Tech Support Available:**\n\n"
@@ -546,46 +606,11 @@ def get_simple_response(message, session_history=None):
             "Please hold on — they'll respond here in this chat."
         )
 
-    # ── Gemini LLM for anything not handled by rules above ───────────────────
-    # Covers: general knowledge, technical questions, complex queries,
-    # conversational messages, anything the rule-based system didn't catch.
-    print(f"🔍 DEBUG: Checking Gemini - llm_service exists: {llm_service is not None}, is_available: {llm_service.is_available if llm_service else False}")
-    
+    # ── LLM for anything the rules above did not handle ──────────────────────
     if llm_service and llm_service.is_available:
-        gemini_triggers = [
-            # General knowledge
-            'what is', 'what are', 'who is', 'who are', 'explain', 'tell me about', 'how does',
-            'how do', 'how can', 'why', 'define', 'meaning of', 'difference between',
-            # Technical / troubleshooting
-            'not working', 'broken', 'error', 'issue', 'problem', 'fix',
-            'setup', 'install', 'configure', 'connect', 'troubleshoot',
-            'internet', 'wifi', 'network', 'password', 'login',
-            # Conversational / open-ended
-            'tell me', 'can you', 'could you', 'would you', 'i want to know',
-            'i need help with', 'help me understand', 'give me',
-            # Product / recommendation
-            'recommend', 'suggest', 'best', 'compare', 'which one',
-        ]
-        is_long_query = len(message_lower.split()) > 8
-        
-        # Check if triggers match
-        trigger_match = any(kw in message_lower for kw in gemini_triggers)
-        print(f"🔍 DEBUG: is_long_query: {is_long_query}, trigger_match: {trigger_match}, message: '{message}'")
-
-        if is_long_query or trigger_match:
-            try:
-                context = {
-                    'user_name': '',
-                    'conversation_history': session_history or [],
-                    'persistent_entities': {},
-                    'communication_style': 'friendly',
-                }
-                response = llm_service.generate_human_like_response(message, context)
-                if response:
-                    print(f"🤖 Gemini handled: '{message[:60]}'")
-                    return response
-            except Exception as e:
-                print(f"⚠️ Gemini failed: {e}")
+        response = ask_llm(message, session_history)
+        if response:
+            return response
 
     # Default response with smart suggestions
     return "I'm SupportX AI, here to help with your RVCE campus shopping needs! 🎯\n\n**I can help you with:**\n📦 **Order tracking** - Say 'Track ORD12345'\n👤 **Customer details** - Say 'Details of CUST0001'\n🎥 **Tech support** - Ask 'How does GoPro work?'\n💻 **Device help** - Say 'Laptop not working'\n📚 **Product info** - Ask about textbooks, electronics\n🎓 **Student discounts** - Ask about available offers\n↩️ **Returns & refunds** - Get help with returns\n💰 **Billing questions** - Resolve payment issues\n\n💡 **Quick tip:** Be specific about what you need help with, and I'll provide detailed step-by-step guidance!\n\n**What would you like assistance with today?**"
@@ -722,7 +747,7 @@ def memory_status():
         return jsonify({
             'memory_available': True,
             'storage_info': storage_info,
-            'active_sessions': len(session_manager.sessions),
+            'active_sessions': len(session_manager._cache),
             'cleanup_available': True
         })
     else:
@@ -745,7 +770,7 @@ def memory_cleanup():
         return jsonify({
             'success': True,
             'cleaned_sessions': cleaned_count,
-            'remaining_sessions': len(session_manager.sessions),
+            'remaining_sessions': len(session_manager._cache),
             'max_age_hours': max_age_hours
         })
     else:
@@ -853,9 +878,17 @@ def handle_user_message(data):
         # ── Escalation check ──────────────────────────────────────────────────
         escalated = False
         if TICKET_SERVICE_AVAILABLE:
-            failed_count = get_failed_count(session_id)
+            # Escalate only on an explicit request for a human, or when the customer keeps
+            # pressing for help (consecutive insistent/repeated messages about their issue).
+            previous_user_msgs = [m.get('user') for m in session_history if isinstance(m, dict) and m.get('user')]
+            if detect_pressure(message, previous_user_msgs, sentiment_analysis):
+                pressure_count = increment_failed_count(session_id)
+            else:
+                reset_failed_count(session_id)
+                pressure_count = 0
+            print(f"🎯 Pressure count for {session_id}: {pressure_count}")
             do_escalate, reason = should_escalate(
-                session_id, message, sentiment_analysis, failed_count
+                session_id, message, sentiment_analysis, pressure_count
             )
             if do_escalate:
                 escalated = True
@@ -886,19 +919,6 @@ def handle_user_message(data):
                 response = get_enhanced_response_with_sentiment(message, sentiment_analysis, session_history)
             else:
                 response = get_simple_response(message, session_history)
-
-            # Track failed/unhelpful responses
-            if TICKET_SERVICE_AVAILABLE:
-                default_phrases = [
-                    "i'm supportx ai, here to help",
-                    "i didn't receive any message",
-                    "could you please try again",
-                ]
-                is_default = any(p in response.lower() for p in default_phrases)
-                if is_default:
-                    increment_failed_count(session_id)
-                else:
-                    reset_failed_count(session_id)
 
         print(f"📝 Response generated ({'escalated' if escalated else 'bot'})")
         
@@ -1397,4 +1417,4 @@ if __name__ == '__main__':
     else:
         print("⚠️ TTS not available - running in text-only mode")
     
-    socketio.run(app, debug=True, host='0.0.0.0', port=5002)
+    socketio.run(app, debug=True, host='0.0.0.0', port=5002, allow_unsafe_werkzeug=True)

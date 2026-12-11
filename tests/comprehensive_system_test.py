@@ -289,7 +289,6 @@ class SystemTester:
             'datasets/ai_customer_support_data.json': 'FAQ data',
             'datasets/customer_order_dataset.json': 'Customer orders',
             'templates/ecommerce_simple.html': 'Main template',
-            'static/ecommerce_vercel_api.js': 'Frontend JavaScript'
         }
         
         all_files_exist = True

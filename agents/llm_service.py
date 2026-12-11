@@ -1,98 +1,131 @@
+import json
 import os
-from typing import Dict, Any, Optional
+import ssl
+import urllib.error
+import urllib.request
+from typing import Any, Dict, List, Optional
 
-try:
-    from openai import OpenAI
-    OPENAI_AVAILABLE = True
-except ImportError:
-    print("⚠️ OpenAI package not available - using fallback responses")
-    OPENAI_AVAILABLE = False
+# The Google SDK (google-generativeai -> protobuf/grpc) fails to import on newer Python
+# versions with a TypeError, which used to take the whole app down. We talk to the
+# providers over plain HTTPS instead, so there are no SDK dependencies at all.
 
-# Keep Gemini import as optional fallback
-try:
-    import google.generativeai as genai
-    GEMINI_AVAILABLE = True
-except ImportError:
-    GEMINI_AVAILABLE = False
+try:  # python.org builds on macOS ship without root certs; certifi gives a proper CA bundle
+    import certifi
+    _SSL_CONTEXT = ssl.create_default_context(cafile=certifi.where())
+except Exception:
+    _SSL_CONTEXT = ssl.create_default_context()
+
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+XAI_URL = "https://api.x.ai/v1/chat/completions"
+
+GENERAL_SYSTEM_PROMPT = """You are SupportX AI, a capable, friendly general-purpose assistant that lives in the RVCE Campus Store chat widget.
+
+Answer the user's question directly and helpfully, the way ChatGPT or Gemini would: clear, accurate, and as detailed as the question deserves (a short answer for a simple question, a fuller explanation or steps for a complex one). Use short paragraphs or bullet points when it helps readability.
+
+Rules:
+- Do NOT introduce yourself, list what the store can do, or steer the conversation back to the store unless the user asks about the store.
+- You cannot browse the web or see live data (weather, news, scores, prices). For those, say so in one short sentence and then give genuinely useful general information (typical conditions for the place and season, where to check live, etc.).
+- You CAN look up orders: the system fetches them from the store database whenever the user gives an order ID (format ORD12345). If a "STORE DATA" block is provided below, treat it as the only source of truth about that order and use it. Never invent order details, statuses, refund timelines or policies. If no data is provided and the user asks about an order, ask for the order ID.
+- If the user is frustrated or insisting on help with an order, be brief, empathetic and concrete (use the STORE DATA if present); do not lecture or repeat the same text.
+- If you are unsure, say so rather than guessing."""
+
 
 class LLMService:
+    """Provider-agnostic chat client (Gemini, Groq, xAI) over plain HTTPS with automatic failover."""
+
     def __init__(self):
-        self.grok_key = os.getenv('GROK_API_KEY')
-        self.gemini_key = os.getenv('GEMINI_API_KEY')
-        self.client = None
-        self.model = None
-        self.provider = None
-        self.is_available = False
+        self.providers: List[Dict[str, str]] = []
+        gemini_key = (os.getenv('GEMINI_API_KEY') or '').strip()
+        grok_key = (os.getenv('GROK_API_KEY') or '').strip()
+        groq_key = (os.getenv('GROQ_API_KEY') or '').strip()
 
-        # Try Grok first
-        if OPENAI_AVAILABLE and self.grok_key and self.grok_key.startswith('gsk_'):
-            try:
-                self.client = OpenAI(
-                    api_key=self.grok_key,
-                    base_url="https://api.x.ai/v1"
-                )
-                test = self.client.chat.completions.create(
-                    model="grok-3-mini",
-                    messages=[{"role": "user", "content": "Hi"}],
-                    max_tokens=10
-                )
-                if test.choices[0].message.content:
-                    self.provider = 'grok'
-                    self.is_available = True
-                    print("✅ Grok API initialized successfully")
-            except Exception as e:
-                print(f"❌ Grok init failed: {e}")
+        if gemini_key.startswith('AIza'):
+            self.providers.append({'name': 'gemini', 'key': gemini_key,
+                                   'model': os.getenv('GEMINI_MODEL', 'gemini-2.5-flash')})
+        # A key starting with "gsk_" is a *Groq* key (even if stored as GROK_API_KEY);
+        # xAI/Grok keys start with "xai-". Sending one to the other service gives a 400.
+        for key in (groq_key, grok_key):
+            if key.startswith('gsk_') and not any(p['key'] == key for p in self.providers):
+                self.providers.append({'name': 'groq', 'key': key,
+                                       'model': os.getenv('GROQ_MODEL', 'openai/gpt-oss-120b')})
+        if grok_key.startswith('xai-'):
+            self.providers.append({'name': 'xai', 'key': grok_key, 'model': 'grok-3-mini'})
 
-        # Fall back to Gemini if Grok fails
-        if not self.is_available and GEMINI_AVAILABLE and self.gemini_key and self.gemini_key.startswith('AIza'):
-            try:
-                genai.configure(api_key=self.gemini_key)
-                self.model = genai.GenerativeModel('gemini-2.5-flash')
-                test = self.model.generate_content("Hello")
-                if test and test.text:
-                    self.provider = 'gemini'
-                    self.is_available = True
-                    print("✅ Gemini API initialized successfully")
-            except Exception as e:
-                print(f"❌ Gemini init failed: {e}")
+        self.is_available = bool(self.providers)
+        self.provider = self.providers[0]['name'] if self.providers else None
+        self.last_error: Optional[str] = None
 
-        if not self.is_available:
-            print("⚠️ No LLM available - using rule-based fallback")
+        if self.is_available:
+            print(f"🔍 LLM Status: ✅ providers in order: {', '.join(p['name'] for p in self.providers)}")
         else:
-            print(f"🔍 LLM Status: ✅ Using {self.provider}")
-    
+            print("⚠️ No LLM key configured - using rule-based fallback")
+
+    # ── transport ────────────────────────────────────────────────────────────
+    @staticmethod
+    def _post(url: str, headers: Dict[str, str], payload: Dict[str, Any], timeout: int = 25) -> Dict[str, Any]:
+        req = urllib.request.Request(url, data=json.dumps(payload).encode('utf-8'),
+                                     headers={'Content-Type': 'application/json', 'User-Agent': 'supportx-ai/1.0', **headers}, method='POST')
+        with urllib.request.urlopen(req, timeout=timeout, context=_SSL_CONTEXT) as resp:
+            return json.loads(resp.read().decode('utf-8'))
+
+    def _call_provider(self, p: Dict[str, str], system: str, turns: List[Dict[str, str]],
+                       max_tokens: int, temperature: float) -> str:
+        if p['name'] == 'gemini':
+            payload = {
+                'system_instruction': {'parts': [{'text': system}]},
+                'contents': [{'role': 'user' if t['role'] == 'user' else 'model',
+                              'parts': [{'text': t['content']}]} for t in turns],
+                'generationConfig': {
+                    'maxOutputTokens': max_tokens,
+                    'temperature': temperature,
+                    # 2.5 "thinking" tokens would otherwise eat the output budget and truncate answers
+                    'thinkingConfig': {'thinkingBudget': 0},
+                },
+            }
+            data = self._post(GEMINI_URL.format(model=p['model']), {'x-goog-api-key': p['key']}, payload)
+            parts = data['candidates'][0]['content']['parts']
+            return ''.join(part.get('text', '') for part in parts).strip()
+
+        payload = {
+            'model': p['model'],
+            'messages': [{'role': 'system', 'content': system}] + turns,
+            'max_tokens': max_tokens,
+            'temperature': temperature,
+        }
+        url = GROQ_URL if p['name'] == 'groq' else XAI_URL
+        data = self._post(url, {'Authorization': f"Bearer {p['key']}"}, payload)
+        return data['choices'][0]['message']['content'].strip()
+
+    def _chat(self, system: str, turns: List[Dict[str, str]], max_tokens: int = 1024,
+              temperature: float = 0.6) -> Optional[str]:
+        """Try each configured provider in order; return the first non-empty answer, else None."""
+        for p in self.providers:
+            try:
+                text = self._call_provider(p, system, turns, max_tokens, temperature)
+                if text:
+                    self.provider = p['name']
+                    return text
+            except urllib.error.HTTPError as e:
+                self.last_error = f"{p['name']}: HTTP {e.code}"
+                print(f"⚠️ LLM {p['name']} failed: HTTP {e.code}")
+            except Exception as e:
+                self.last_error = f"{p['name']}: {e}"
+                print(f"⚠️ LLM {p['name']} failed: {e}")
+        return None
+
+    # ── conversation analysis ────────────────────────────────────────────────
     def analyze_conversation_context(self, message: str, conversation_state: Dict[str, Any]) -> Dict[str, Any]:
         """Use LLM to analyze conversation context and extract information"""
-        
         if not self.is_available:
             return self._fallback_analysis(message, conversation_state)
-        
-        try:
-            prompt = self._build_analysis_prompt(message, conversation_state)
-            
-            if self.provider == 'grok':
-                response = self.client.chat.completions.create(
-                    model="grok-3-mini",
-                    messages=[{"role": "user", "content": prompt}],
-                    max_tokens=300,
-                    temperature=0.3
-                )
-                return self._parse_analysis_response(response.choices[0].message.content.strip())
-            
-            elif self.provider == 'gemini':
-                response = self.model.generate_content(
-                    prompt,
-                    generation_config=genai.GenerationConfig(max_output_tokens=300, temperature=0.3)
-                )
-                if response and response.text:
-                    return self._parse_analysis_response(response.text.strip())
-            
-            return self._fallback_analysis(message, conversation_state)
-                
-        except Exception as e:
-            print(f"⚠️ LLM analysis error: {e}")
-            return self._fallback_analysis(message, conversation_state)
-    
+        prompt = self._build_analysis_prompt(message, conversation_state)
+        text = self._chat("You analyse customer-service messages and reply with JSON only.",
+                          [{'role': 'user', 'content': prompt}], max_tokens=400, temperature=0.2)
+        if text:
+            return self._parse_analysis_response(text)
+        return self._fallback_analysis(message, conversation_state)
+
     def _build_analysis_prompt(self, message: str, conversation_state: Dict[str, Any]) -> str:
         """Build prompt for conversation context analysis"""
         
@@ -217,100 +250,45 @@ Examples:
     def generate_response(self, message: str, context: Dict[str, Any]) -> str:
         """Generate a response using the LLM service - alias for generate_human_like_response"""
         return self.generate_human_like_response(message, context)
-    
-    def generate_human_like_response(self, message: str, context: Dict[str, Any]) -> str:
-        """Generate a response using Grok or Gemini"""
-        
+
+    @staticmethod
+    def _history_to_turns(history: List[Dict[str, Any]], limit: int = 8) -> List[Dict[str, str]]:
+        """Convert stored conversation history ({'user':..,'bot':..} or sender/message dicts) to chat turns."""
+        turns: List[Dict[str, str]] = []
+        for msg in (history or [])[-limit:]:
+            if not isinstance(msg, dict):
+                continue
+            u = msg.get('user') if 'user' in msg else (msg.get('message') if msg.get('sender') == 'user' else None)
+            b = msg.get('bot') if 'bot' in msg else (msg.get('message') if msg.get('sender') == 'bot' else None)
+            if u:
+                turns.append({'role': 'user', 'content': str(u)})
+            if b:
+                turns.append({'role': 'assistant', 'content': str(b)})
+        return turns
+
+    def answer_general(self, message: str, context: Dict[str, Any]) -> Optional[str]:
+        """Answer like a general-purpose assistant using recent history. Returns None if every provider fails."""
         if not self.is_available:
-            return self._fallback_response(message, context)
-        
-        try:
-            prompt = self._build_human_like_prompt(message, context)
-            
-            if self.provider == 'grok':
-                response = self.client.chat.completions.create(
-                    model="grok-3-mini",
-                    messages=[{"role": "user", "content": prompt}],
-                    max_tokens=300,
-                    temperature=0.7
-                )
-                return response.choices[0].message.content.strip()
-            
-            elif self.provider == 'gemini':
-                response = self.model.generate_content(
-                    prompt,
-                    generation_config=genai.GenerationConfig(
-                        max_output_tokens=300,
-                        temperature=0.7,
-                    )
-                )
-                if response and response.text:
-                    return response.text.strip()
-            
-            return self._fallback_response(message, context)
+            return None
+        turns = self._history_to_turns(context.get('conversation_history', []))
+        # Merge consecutive same-role turns (strict alternation) and end on the new user message
+        merged: List[Dict[str, str]] = []
+        for t in turns + [{'role': 'user', 'content': message}]:
+            if merged and merged[-1]['role'] == t['role']:
+                merged[-1]['content'] += "\n" + t['content']
+            else:
+                merged.append(dict(t))
+        if merged[0]['role'] != 'user':
+            merged = merged[1:]
+        system = GENERAL_SYSTEM_PROMPT
+        if context.get('store_context'):
+            system += "\n\nSTORE DATA (from the database, authoritative):\n" + context['store_context']
+        return self._chat(system, merged, max_tokens=1024, temperature=0.6)
 
-        except Exception as e:
-            print(f"⚠️ Error generating LLM response: {e}")
-            return self._fallback_response(message, context)
-    
-    def _build_human_like_prompt(self, message: str, context: Dict[str, Any]) -> str:
-        """Build a human-like, empathetic prompt for Gemini"""
-        
-        # Get user context
-        user_name = context.get('user_name', '')
-        conversation_history = context.get('conversation_history', [])
-        entities = context.get('persistent_entities', {})
-        communication_style = context.get('communication_style', 'friendly')
-        
-        # Build conversation context
-        recent_context = ""
-        if conversation_history:
-            recent_messages = []
-            for msg in conversation_history[-3:]:
-                if msg.get('sender') == 'user' or 'user' in msg:
-                    text = msg.get('message') or msg.get('user', '')
-                    if text:
-                        recent_messages.append(f"User: {text}")
-                elif msg.get('sender') == 'bot' or 'bot' in msg:
-                    text = msg.get('message') or msg.get('bot', '')
-                    if text:
-                        recent_messages.append(f"Assistant: {text}")
-            
-            if recent_messages:
-                recent_context = f"\nRecent conversation:\n" + "\n".join(recent_messages)
-        
-        # Build entity context
-        entity_context = ""
-        if entities:
-            entity_parts = []
-            if 'order_number' in entities:
-                entity_parts.append(f"Order: {entities['order_number']}")
-            if 'product_name' in entities:
-                entity_parts.append(f"Product: {entities['product_name']}")
-            if 'email' in entities:
-                entity_parts.append(f"Email: {entities['email']}")
-            
-            if entity_parts:
-                entity_context = f"\nKnown context: {', '.join(entity_parts)}"
-        
-        # Determine tone based on message content and user style
-        tone_guidance = self._get_tone_guidance(message, communication_style)
-        
-        # Build the complete prompt for Gemini
-        prompt = f"""You are SupportX AI, a smart and friendly assistant for RVCE Campus Store. You can help with RVCE store topics (orders, products, returns, billing) AND also answer general knowledge questions naturally.
+    def generate_human_like_response(self, message: str, context: Dict[str, Any]) -> str:
+        """Like answer_general, but falls back to a canned reply instead of returning None."""
+        return self.answer_general(message, context) or self._fallback_response(message, context)
 
-USER MESSAGE: {message}
-
-If this is a general knowledge question (like "what is machine learning", "explain AI", "tell me a joke"), answer it directly and informatively like a knowledgeable assistant.
-
-If this is about RVCE store (orders, products, delivery, returns), help accordingly.
-
-Keep your response concise, clear, and friendly. Max 3-4 sentences.{recent_context}
-
-Response:"""
-        
-        return prompt
-    
     def _get_tone_guidance(self, message: str, communication_style: str) -> str:
         """Determine appropriate tone based on message content and user style"""
         message_lower = message.lower()

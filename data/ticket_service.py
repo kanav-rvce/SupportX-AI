@@ -1,6 +1,8 @@
 """
 Ticket creation, assignment, and escalation logic.
 """
+import difflib
+import re
 import uuid
 import time
 from typing import Optional, Dict, Any
@@ -30,7 +32,7 @@ def get_escalation_config() -> Dict[str, Any]:
         except Exception as e:
             print(f"⚠️ Config fetch failed: {e}")
     return {
-        'failed_response_limit': 5,
+        'failed_response_limit': 3,
         'sentiment_threshold':   0.85,
         'escalate_on_negative':  True,
         'escalate_on_keywords':  ['speak to human', 'real person', 'human agent',
@@ -60,39 +62,66 @@ def update_escalation_config(limit: int, threshold: float,
 
 # ── Escalation check ──────────────────────────────────────────────────────────
 
+# Signals that the customer is pressing for help rather than just asking something.
+_PRESSURE_RE = re.compile(
+    r"\b(still|again|already|urgent(?:ly)?|asap|immediately|right now|hurry|nobody|no one|"
+    r"not (?:helping|working|resolved|solved|arrived|received)|waiting|waited|how long|"
+    r"keep (?:asking|telling|saying)|(?:i|we) (?:need|want|require) (?:help|this|it|my|a)|"
+    r"please help|help me|fix (?:this|it)|resolve (?:this|it)|why (?:is|are|has|have|hasn't|haven't|isn't|aren't)|"
+    r"this is (?:the )?(?:\w+ )?time)\b", re.IGNORECASE)
+_STORE_CONTEXT_RE = re.compile(
+    r"\b(orders?|ord\d+|refunds?|refunded|returns?|cancel\w*|deliver\w*|shipping|parcel|package|payment|"
+    r"charged|billing|invoice|product|ticket)\b", re.IGNORECASE)
+
+
+def detect_pressure(message: str, previous_user_messages: list, sentiment_data: Optional[Dict]) -> bool:
+    """
+    True when this message is the customer *pressing* for help on an order / store issue:
+    insistence wording, repeating the same request, or strong negative sentiment, all within a
+    store-help context. A plain question (even a rude one about something unrelated) is not pressure.
+    """
+    msg = message.lower().strip()
+    recent = [m.lower().strip() for m in (previous_user_messages or [])[-3:] if m]
+
+    in_context = bool(_STORE_CONTEXT_RE.search(msg)) or any(_STORE_CONTEXT_RE.search(m) for m in recent)
+    if not in_context:
+        return False
+
+    if _PRESSURE_RE.search(msg):
+        return True
+    # repeating (almost) the same message as last turn
+    if recent and difflib.SequenceMatcher(None, msg, recent[-1]).ratio() >= 0.85:
+        return True
+    # strong negative sentiment while chasing an issue
+    if sentiment_data and get_escalation_config()['escalate_on_negative']:
+        s = sentiment_data.get('sentiment', {})
+        if isinstance(s, dict) and s.get('sentiment') == 'NEGATIVE':
+            conf = max(s.get('confidence_scores', {}).values(), default=0)
+            if conf >= get_escalation_config()['sentiment_threshold']:
+                return True
+    return False
+
+
 def should_escalate(session_id: str, message: str,
                     sentiment_data: Optional[Dict],
-                    failed_count: int) -> tuple[bool, str]:
+                    pressure_count: int) -> tuple[bool, str]:
     """
     Returns (should_escalate: bool, reason: str)
-    Logic:
-      1. Explicit keyword request → escalate immediately
-      2. Negative sentiment above threshold AND failed >= 3 → escalate
-      3. Failed bot responses >= limit → escalate
+    Escalate only when:
+      1. the customer explicitly asks for a human (configurable keywords), or
+      2. they keep pressing for help on the same issue: `pressure_count` consecutive pressure
+         messages (see detect_pressure) reaches the configured limit.
+    An unanswered general question, a single complaint or a one-off negative message does NOT escalate.
     """
     cfg = get_escalation_config()
     msg_lower = message.lower()
 
-    # 1. Explicit keyword — user is clearly asking for a human
     for kw in cfg['escalate_on_keywords']:
         if kw.lower() in msg_lower:
             return True, 'user_request'
 
-    # 2. Persistent negative sentiment + some failed responses
-    if cfg['escalate_on_negative'] and sentiment_data:
-        sentiment = sentiment_data.get('sentiment', {})
-        if isinstance(sentiment, dict):
-            sent_label = sentiment.get('sentiment', '')
-            confidence = max(sentiment.get('confidence_scores', {}).values(), default=0)
-        else:
-            sent_label = str(sentiment)
-            confidence = 0
-        if sent_label == 'NEGATIVE' and confidence >= cfg['sentiment_threshold'] and failed_count >= 3:
-            return True, 'negative_sentiment'
-
-    # 3. Too many failed/unhelpful bot responses
-    if failed_count >= cfg['failed_response_limit']:
-        return True, 'failed_responses'
+    if pressure_count >= cfg['failed_response_limit']:
+        return True, 'persistent_pressure'
 
     return False, ''
 
@@ -214,8 +243,11 @@ def get_open_tickets():
 
 # ── Session failed-response counter ──────────────────────────────────────────
 
+_MEM_COUNTS: Dict[str, int] = {}  # used when PostgreSQL is unavailable
+
+
 def increment_failed_count(session_id: str) -> int:
-    """Increment and return the failed bot response count for a session."""
+    """Increment and return the consecutive-pressure counter for a session (column: failed_bot_responses)."""
     if is_db_available():
         try:
             conn = get_connection()
@@ -227,12 +259,15 @@ def increment_failed_count(session_id: str) -> int:
                     RETURNING failed_bot_responses
                 """, (session_id,))
                 row = cur.fetchone()
-                return row[0] if row else 1
+                if row:
+                    return row[0]
         except Exception as e:
             print(f"⚠️ Failed count update error: {e}")
-    return 1
+    _MEM_COUNTS[session_id] = _MEM_COUNTS.get(session_id, 0) + 1
+    return _MEM_COUNTS[session_id]
 
 def reset_failed_count(session_id: str):
+    _MEM_COUNTS.pop(session_id, None)
     if is_db_available():
         try:
             conn = get_connection()
@@ -253,7 +288,8 @@ def get_failed_count(session_id: str) -> int:
                     SELECT failed_bot_responses FROM sessions WHERE session_id = %s
                 """, (session_id,))
                 row = cur.fetchone()
-                return row[0] if row else 0
+                if row:
+                    return row[0]
         except Exception as e:
             print(f"⚠️ Get failed count error: {e}")
-    return 0
+    return _MEM_COUNTS.get(session_id, 0)

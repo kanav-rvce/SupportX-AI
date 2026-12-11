@@ -15,16 +15,16 @@ SupportX AI is a full-stack assistant that fixes each of those gaps deliberately
 ![SupportX AI chat widget embedded in the RVCE campus storefront](docs/screenshots/chat-widget.png)
 *The assistant embedded in the storefront: quick actions, voice input/mute, live connection status.*
 
-**Contents:** [Problem](#the-problem) · [Highlights](#highlights) · [Architecture](#architecture) · [Conversation pipeline](#conversation-pipeline) · [Sentiment and escalation](#sentiment-and-escalation) · [Data](#data) · [Voice](#voice) · [Setup](#getting-started) · [Testing](#running-the-test-suite) · [Project structure](#project-structure) · [Limitations](#scope-and-limitations)
+**Contents:** [Problem](#the-problem) · [Highlights](#highlights) · [Architecture](#architecture) · [Conversation pipeline](#conversation-pipeline) · [Sentiment and escalation](#sentiment-and-escalation) · [Data](#data) · [Voice](#voice) · [Setup](#getting-started) · [Try it](#try-it-sample-prompts) · [Troubleshooting](#troubleshooting) · [Testing](#running-the-test-suite) · [Project structure](#project-structure) · [Limitations](#scope-and-limitations)
 
 ## The problem
 
 | Weakness of a naive chatbot | SupportX AI's response |
 |---|---|
-| No access to real order data | Live lookup of 50 customers and 100+ orders from PostgreSQL, with a JSON dataset fallback |
+| No access to real order data | Live lookup of 201 customers and ~590 orders from PostgreSQL, with a JSON dataset fallback |
 | Same answer regardless of mood | Rules-based sentiment engine classifies each message and switches tone; strong negativity triggers escalation and a support ticket |
 | Forgets the previous turn | Persistent session storage keeps conversation history, extracted entities, and tracked tone across turns |
-| Cannot answer anything outside scripted intents | Gemini LLM handles open-ended queries, invoked only when rules do not match |
+| Cannot answer anything outside scripted intents | Everything that is not a store query goes to an LLM (Gemini, with Groq as automatic failover) and is answered like a general-purpose assistant |
 | One monolithic response function | Five specialised agents behind a router with confidence-based selection |
 | Page refresh to see replies | Socket.IO streams responses, typing indicators, and status in real time |
 
@@ -34,9 +34,10 @@ SupportX AI is a full-stack assistant that fixes each of those gaps deliberately
 
 ## Highlights
 
-- **Hybrid routing.** Rule-based intent classification answers store queries deterministically in under 100 ms; anything unmatched is routed to the Gemini LLM with conversation context. The system degrades gracefully to rules-only if the API key is absent or the network is down.
+- **Hybrid routing.** Store queries (orders, refunds, customers, returns, billing, tech support) are answered deterministically from the database in under 100 ms. Everything else (general knowledge, coding help, small talk) goes to an LLM with conversation memory and answers like ChatGPT would, without a store sales pitch. Gemini is the primary provider, and Groq or xAI take over automatically if it fails. With no API key the store features still work; only general answers are limited.
 - **Multi-agent decomposition.** A `RouterAgent` scores each message and delegates to `OrderAgent`, `SupportAgent`, `ProductAgent`, or `GeneralAgent`. Agents share session context and a dialogue-state manager resolves follow-ups such as "what is its status?" after an order ID was already mentioned.
-- **Sentiment-aware responses.** A local, zero-dependency engine classifies each message as positive, negative, neutral, or mixed, with insult detection and weighted strong-negative scoring. Negative sentiment prepends empathetic framing; repeated failures or urgent negativity auto-escalate and open a ticket.
+- **Sentiment-aware responses.** A local, zero-dependency engine classifies each message as positive, negative, neutral, or mixed, with insult detection and weighted strong-negative scoring. Negative sentiment prepends empathetic framing.
+- **Escalation only when it matters.** A ticket is opened when a customer keeps pressing for help on an order (insisting, repeating, urgent follow-ups) or explicitly asks for a human, never because a general question went unanswered.
 - **Dual storage.** PostgreSQL for orders, customers, tickets, and sessions; automatic fallback to JSON files when no database is configured, so a fresh clone runs with zero infrastructure.
 - **Voice in and out.** Browser Web Speech API for input; pyttsx3 (server) and SpeechSynthesis (client) for spoken replies, with working mute/unmute state.
 - **Real-time frontend.** A storefront with the assistant embedded as a chat widget: quick actions, typing indicators, connection status, and a sentiment dashboard for the admin.
@@ -51,16 +52,16 @@ flowchart LR
     RT -->|returns / billing / escalation| SA["SupportAgent"]
     RT -->|catalogue| PA["ProductAgent"]
     RT -->|everything else| GA["GeneralAgent"]
-    GA -->|unmatched| LLM["Gemini LLM<br/>with session context"]
+    SRV -->|general questions| LLM["LLM: Gemini, failover Groq<br/>with session context"]
     SRV --> SEN["Sentiment engine<br/>tone + escalation"]
     SRV --> MEM["SessionManager<br/>JSON / PostgreSQL"]
     OA --> DB[("PostgreSQL<br/>orders · customers · tickets")]
     OA -.fallback.-> DS["JSON datasets"]
 ```
 
-### Why rules first, LLM second
+### Why rules for store data, LLM for the rest
 
-Deterministic routing keeps the 80% of queries that are store-specific fast, free, and reproducible — the same input always yields the same answer, which matters for support. The LLM is reserved for the genuinely open-ended remainder, where it adds value instead of adding latency and cost to every message. When the API is unreachable the system still functions; the fallback chain is a first-class design element, not an afterthought.
+Order status, refunds and customer details must be exact, so they are answered deterministically from the database: the same input always yields the same answer, and the model can never invent an order. The LLM handles the open-ended remainder, where it adds value, and is given the real order details whenever a conversation mentions an order ID, so follow-ups like "I still haven't got it" get grounded answers. When a provider is unreachable the next one takes over, and with no key at all the store features keep working.
 
 ## Conversation pipeline
 
@@ -82,9 +83,9 @@ A state machine tracks order lifecycle (In Transit, Delivered, Returned) and a d
 | Signal | Action |
 |---|---|
 | Negative sentiment | Empathetic prefix, careful wording |
-| Strong negative words (weighted 2x) | Priority-support note appended |
-| Repeated failed bot responses | Escalation counter increments |
-| Escalation threshold (5 failures or 0.85 sentiment score) | Ticket created, human-agent handoff offered |
+| Customer keeps pressing for help on an order (insisting, repeating, urgent follow-ups, strongly negative) | Pressure counter increments; any normal message resets it |
+| Counter reaches the limit (default 3 in a row, editable in admin Settings) | Ticket created, human-agent handoff offered |
+| Explicit request ("speak to a human", "real person"...) | Immediate ticket |
 | Insult detection | Immediate empathetic de-escalation, no argumentative replies |
 
 An admin panel lists open tickets, and a sentiment dashboard shows per-session emotional trajectory.
@@ -106,8 +107,8 @@ An admin panel lists open tickets, and a sentiment dashboard shows per-session e
 
 | Dataset | Contents |
 |---|---|
-| `customer_order_dataset.json` | 50 customers, 100+ orders across six categories with statuses, payment modes, and platforms |
-| `ai_customer_support_data.json` | ~50 FAQ pairs for exact and fuzzy keyword matching |
+| `customer_order_dataset.json` | 201 customers, ~590 orders with statuses (In Transit, Delivered, Returnable, Returned, Refunded, Cancelled), payment modes, and platforms |
+| `ai_customer_support_data.json` | 15 FAQ pairs for exact and fuzzy keyword matching |
 | `customer_support_tickets.csv` | Labelled support scenarios used for intent and escalation testing |
 | PostgreSQL schema | 6 tables (customers, orders, sessions, agents, tickets, escalation config) with indexes and seeded demo agents |
 
@@ -128,26 +129,64 @@ cd SupportX-AI
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
-cp .env.example .env          # add your GEMINI_API_KEY (optional — rules work without it)
+cp .env.example .env          # add GEMINI_API_KEY (optional: store features work without it)
 
 python3 app_simple.py
 ```
 
 Open http://localhost:5002 — the storefront loads with the SupportX AI chat widget in the corner.
 
-<details>
-<summary><b>What to try</b></summary>
+## Try it: sample prompts
 
-| Input | Expected |
+Start the app, open http://localhost:5002, click the chat bubble, and paste any of these. Every order and customer ID below exists in the bundled dataset.
+
+**Orders and refunds (answered from the database)**
+
+| You type | You get |
 |---|---|
-| `Track ORD54582` | Live order status, product, amount, payment mode |
-| `Details of CUST0001` | Customer profile with recent orders |
-| `This is terrible, my order is late!` | Empathetic tone, priority-support flag, escalation path |
-| `How does GoPro work?` | Step-by-step tech support guide |
-| `What is machine learning?` | Handled by Gemini (no store keywords) |
-| `I want to return an item` | Return flow: asks for order ID, checks eligibility |
+| `Track ORD54582` | Groceries, **In Transit**, ₹42,310, COD, customer Isha |
+| `Where is my order ORD63640?` | Shoes, **Delivered** |
+| `What is the refund status of ORD96616?` | Headphones, **Refunded**: the refund of ₹15,468 has been processed |
+| `Is ORD53682 cancelled?` | Groceries, **Cancelled** |
+| `ORD82776 status` | Burger, **Returned** |
+| `Track ORD00000` | A friendly "order not found" with valid examples |
+| `Details of CUST0001` | Customer profile with their recent orders |
+| `I want to return an item` | Return flow: asks for an order ID and explains the policy |
 
-</details>
+**General questions (answered by the LLM, like ChatGPT)**
+
+| You type | You get |
+|---|---|
+| `What is machine learning?` | A clear explanation |
+| `Write a Python one-liner to reverse a string` | Code with a short explanation |
+| `Explain recursion with an example` | A worked example |
+| `What's the weather in Bangalore?` | It says it cannot see live weather, then gives typical conditions and where to check |
+| `Who wrote Hamlet?` then `When was he born?` | The follow-up works because the chat remembers context |
+
+**Support and menus**
+
+| You type | You get |
+|---|---|
+| `Hello` | The store welcome and what it can do |
+| `What can you do?` | The capability menu |
+| `How does GoPro work?` | Step-by-step tech support guide |
+| `Laptop won't turn on` | Troubleshooting steps |
+
+**Follow-ups that use the real order data**
+
+1. `Where is my order ORD54582?`
+2. `I still haven't got it, when will it come?` The reply knows the order is In Transit and answers from that.
+
+**Escalation: see it create a ticket**
+
+Send these in one chat, one after another:
+
+1. `Where is my order ORD54582?`
+2. `I still haven't got it`
+3. `I need help with my order now`
+4. `This is urgent, nobody is helping me with my order`
+
+The 4th message (the 3rd pressing one in a row) opens a support ticket, which then appears in the admin panel at http://localhost:5002/admin. Asking general questions in between resets the count, and a one-off complaint never escalates. To skip straight to a human, type `I want to speak to a human agent`.
 
 <details>
 <summary><b>PostgreSQL setup (optional)</b></summary>
@@ -166,11 +205,23 @@ The schema (tables, indexes, seed agents) is created automatically on first run 
 
 | Variable | Required | Purpose |
 |---|---|---|
-| `GEMINI_API_KEY` | No | Enables LLM responses; rules-only otherwise |
+| `GEMINI_API_KEY` | No | Enables LLM answers for general questions (primary provider) |
+| `GROQ_API_KEY` | No | Failover LLM (Groq). A `gsk_…` key is also accepted under `GROK_API_KEY`; an `xai-…` key there is treated as xAI |
+| `GEMINI_MODEL` | No | Overrides the default Gemini model (`gemini-2.5-flash`) |
 | `STORAGE_TYPE` | No | `json` (default) or `postgresql` |
 | `STORAGE_PATH` | No | Session file directory (default `data/sessions`) |
 | `DB_HOST` `DB_PORT` `DB_NAME` `DB_USER` `DB_PASSWORD` | No | PostgreSQL connection; JSON fallback if unreachable |
 | `DATABASE_URL` | No | Railway/Render-style connection string, takes precedence |
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| Chat widget says **Disconnected** | Hard-refresh the page (Cmd/Ctrl+Shift+R) and make sure the server is running. The Socket.IO client is bundled in `static/vendor/`, so no CDN access is needed. |
+| General questions get a generic "offline" reply | No working LLM key. Add `GEMINI_API_KEY` (or `GROQ_API_KEY`) to `.env`, restart, and look for `LLM Status: ✅` in the startup log. |
+| Weather, news or scores are not live | By design: the LLM has no internet access, so it explains that and gives general information. |
+| No voice replies | `pip install pyttsx3` (included in `requirements.txt`). Browser SpeechSynthesis still works without it. |
+| `could not connect to server` for PostgreSQL | Optional. The app falls back to the JSON datasets automatically. |
 
 ## Running the test suite
 
@@ -183,7 +234,7 @@ PYTHONPATH=. .venv/bin/python tests/test_sentiment_insults.py        # sentiment
 PYTHONPATH=. .venv/bin/python tests/test_conversation_memory.py      # session persistence
 ```
 
-The suite verifies order tracking, customer lookup, memory continuity, sentiment thresholds, and the escalation flow across 30+ scenario scripts in `tests/`.
+`comprehensive_system_test.py` should report 52/52 passing. The suite covers order tracking, customer lookup, memory continuity, sentiment thresholds, and the escalation flow across the scenario scripts in `tests/`.
 
 ## Project structure
 
@@ -198,7 +249,7 @@ datasets/            Customers, orders, FAQs, labelled tickets
 templates/           Storefront, admin, sentiment dashboard
 static/              Chat widget JS, storefront CSS
 tests/               Scenario scripts and integration suite
-scripts/             Deploy helpers and one-off utilities
+scripts/             Dataset utilities and demo scripts
 docs/dev-notes/      Development logs from each build phase
 ```
 
@@ -207,8 +258,10 @@ docs/dev-notes/      Development logs from each build phase
 - The order and customer data is synthetic, built for a campus-store simulation.
 - Sentiment analysis is rules-based, not a trained model — it misses sarcasm and non-English phrasing.
 - Session storage is file-per-session; there is no horizontal scaling story for the JSON mode.
+- There is no deployment configuration (Docker, Vercel, Heroku, etc.); the app runs locally with `python3 app_simple.py`.
 - The Gemini key is a plain environment variable; no rate limiting or key rotation is implemented.
 - Voice input depends on browser support (Chrome/Edge); Safari and Firefox vary.
-- The LLM layer sends conversation context to Google's API — privacy-sensitive deployments should keep it disabled.
+- The LLM layer sends conversation context to Google's API (or Groq/xAI on failover), so privacy-sensitive deployments should keep it disabled.
+- The LLM cannot browse the web, so live data such as weather, news and prices is not available.
 
 Built as an Experiential Learning project for the RVCE Campus Store domain.

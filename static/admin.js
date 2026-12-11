@@ -317,7 +317,7 @@ async function loadSettings() {
   try {
     const r = await fetch('/api/admin/escalation-config');
     const d = await r.json();
-    document.getElementById('cfgLimit').value       = d.failed_response_limit || 5;
+    document.getElementById('cfgLimit').value       = d.failed_response_limit || 3;
     document.getElementById('cfgThreshold').value   = Math.round((d.sentiment_threshold||0.85)*100);
     document.getElementById('cfgOnNegative').checked = d.escalate_on_negative !== false;
     document.getElementById('cfgKeywords').value    = (d.escalate_on_keywords||[]).join('\n');
