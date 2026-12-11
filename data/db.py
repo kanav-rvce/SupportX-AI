@@ -4,6 +4,7 @@ Falls back to JSON if PostgreSQL is unavailable.
 Supports both local config and Railway's DATABASE_URL.
 """
 import os
+import time
 import json
 from pathlib import Path
 
@@ -30,22 +31,29 @@ DB_CONFIG = {
 }
 
 _connection = None
+_last_failure = 0.0
+_RETRY_AFTER = 30  # seconds to wait before retrying a database that was unreachable
 
 def get_connection():
-    global _connection
+    global _connection, _last_failure
     if not PSYCOPG2_AVAILABLE:
+        return None
+    if _connection is None and _last_failure and time.time() - _last_failure < _RETRY_AFTER:
         return None
     try:
         if _connection is None or _connection.closed:
             if DATABASE_URL:
-                _connection = psycopg2.connect(DATABASE_URL)
+                _connection = psycopg2.connect(DATABASE_URL, connect_timeout=3)
             else:
                 cfg = {k: v for k, v in DB_CONFIG.items() if v != ''}
-                _connection = psycopg2.connect(**cfg)
+                _connection = psycopg2.connect(connect_timeout=3, **cfg)
             _connection.autocommit = True
+            _last_failure = 0.0
         return _connection
     except Exception as e:
-        print(f"⚠️  DB connection failed: {e}")
+        if not _last_failure:
+            print(f"⚠️  DB connection failed (using JSON datasets instead): {str(e).strip().splitlines()[0]}")
+        _last_failure = time.time()
         return None
 
 def is_db_available() -> bool:

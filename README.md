@@ -136,6 +136,8 @@ python3 app_simple.py
 
 Open http://localhost:5002 — the storefront loads with the SupportX AI chat widget in the corner.
 
+**API keys (both optional).** Order, refund, customer and escalation features work with no key at all. For general questions, paste a free key into `.env`: [Google AI Studio](https://aistudio.google.com/apikey) for `GEMINI_API_KEY`, and optionally [Groq](https://console.groq.com/keys) for `GROQ_API_KEY` as an automatic backup. `.env` is gitignored, so your keys are never committed.
+
 ## Try it: sample prompts
 
 Start the app, open http://localhost:5002, click the chat bubble, and paste any of these. Every order and customer ID below exists in the bundled dataset.
@@ -218,7 +220,7 @@ The schema (tables, indexes, seed agents) is created automatically on first run 
 | Symptom | Fix |
 |---|---|
 | Chat widget says **Disconnected** | Hard-refresh the page (Cmd/Ctrl+Shift+R) and make sure the server is running. The Socket.IO client is bundled in `static/vendor/`, so no CDN access is needed. |
-| General questions get a generic "offline" reply | No working LLM key. Add `GEMINI_API_KEY` (or `GROQ_API_KEY`) to `.env`, restart, and look for `LLM Status: ✅` in the startup log. |
+| General questions reply "add `GEMINI_API_KEY` to your `.env`" | No working LLM key. Add `GEMINI_API_KEY` (or `GROQ_API_KEY`) to `.env`, restart, and look for `LLM Status: ✅` in the startup log. |
 | Weather, news or scores are not live | By design: the LLM has no internet access, so it explains that and gives general information. |
 | No voice replies | `pip install pyttsx3` (included in `requirements.txt`). Browser SpeechSynthesis still works without it. |
 | `could not connect to server` for PostgreSQL | Optional. The app falls back to the JSON datasets automatically. |

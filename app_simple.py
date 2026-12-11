@@ -266,6 +266,12 @@ CAPABILITY_REPLY = ("👋 **Here's what I can help you with:**\n\n"
                     "🔧 **Tech support**: GoPro, laptops, Smart TV, Microsoft Office\n\n"
                     "💬 I can also answer general questions, like explaining a concept, writing code or giving advice.\n\n"
                     "What would you like help with?")
+TECH_RE = re.compile(r"\b(laptops?|dell|xps|tv|television|camera|microsoft|office|excel|word|powerpoint|software|"
+                     r"device|charger|battery|wifi|router)\b", re.IGNORECASE)
+NO_LLM_REPLY = ("I can answer general questions once an AI key is configured: add `GEMINI_API_KEY` to your `.env` "
+                "file and restart the app.\n\n"
+                "In the meantime I can help with your store orders, refunds, customer details, returns and tech support. "
+                "Try *'Track ORD54582'* or *'Details of CUST0001'*.")
 ID_LIKE_RE = re.compile(r"\b(?:ord|cust)\s*\d+\b|\b\d{4,6}\b", re.IGNORECASE)
 
 
@@ -323,10 +329,13 @@ def get_simple_response(message, session_history=None):
         return CAPABILITY_REPLY
     is_store_query = bool(STORE_INTENT_RE.search(message_lower)) or bool(ID_LIKE_RE.search(message))
 
-    if not is_store_query and llm_service and llm_service.is_available:
+    llm_ready = bool(llm_service and llm_service.is_available)
+    if not is_store_query and llm_ready:
         response = ask_llm(message, session_history)
         if response:
             return response
+    elif not is_store_query and not TECH_RE.search(message):
+        return NO_LLM_REPLY  # no LLM key: say so instead of falling into loose keyword rules
     # ─────────────────────────────────────────────────────────────────────────
 
     # Extract customer and order IDs from the message
