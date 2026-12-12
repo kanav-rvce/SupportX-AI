@@ -58,7 +58,18 @@ class SimpleChatWidget {
     return true;
   }
 
-  initializeSocket() {
+  async initializeSocket() {
+    // Serverless hosts (e.g. Vercel) have no WebSockets: chat over plain HTTP instead.
+    try {
+      const cfg = await (await fetch("/api/config")).json();
+      if (cfg && cfg.realtime === false) {
+        this.httpMode = true;
+        this.httpSession = "web-" + Math.random().toString(36).slice(2, 12);
+        this.updateConnectionStatus(true);
+        console.log("✅ HTTP chat mode");
+        return;
+      }
+    } catch (e) { /* fall through to Socket.IO */ }
     console.log("🔌 Initializing Socket.IO...");
 
     try {
@@ -329,7 +340,7 @@ class SimpleChatWidget {
       return;
     }
 
-    if (!this.socket || !this.socket.connected) {
+    if (!this.httpMode && (!this.socket || !this.socket.connected)) {
       console.error("❌ Socket not connected");
       alert("Connection lost. Please refresh the page.");
       return;
@@ -358,8 +369,25 @@ class SimpleChatWidget {
     const payload = {
       message: message,
       type: "text",
-      session_id: this.socket.id,
+      session_id: this.httpMode ? this.httpSession : this.socket.id,
     };
+
+    if (this.httpMode) {
+      fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      })
+        .then((r) => r.json())
+        .then((d) => this.handleBotMessage(d))
+        .catch(() => {
+          this.isSending = false;
+          this.elements.chatSendBtn.disabled = false;
+          this.hideTypingIndicator();
+          alert("Failed to send message. Please try again.");
+        });
+      return;
+    }
 
     console.log("📡 Emitting user_message:", payload);
 

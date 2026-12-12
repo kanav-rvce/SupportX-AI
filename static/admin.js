@@ -1,14 +1,34 @@
 // SupportX AI — Admin Dashboard
 
 // ── Admin login gate ──────────────────────────────────────────────────────────
-const ADMIN_CREDENTIALS = { username: 'admin', password: 'admin123' };
+// Server-side login: the token is sent with every /api/admin request.
+const _origFetch = window.fetch.bind(window);
+window.fetch = (url, opts = {}) => {
+  if (typeof url === 'string' && url.startsWith('/api/admin/') && url !== '/api/admin/login') {
+    opts.headers = Object.assign({}, opts.headers, { 'X-Admin-Token': sessionStorage.getItem('adminToken') || '' });
+  }
+  return _origFetch(url, opts).then(r => {
+    if (r.status === 401 && typeof url === 'string' && url.startsWith('/api/admin/')) {
+      sessionStorage.removeItem('adminToken');
+      document.getElementById('loginGate').style.display = 'flex';
+    }
+    return r;
+  });
+};
 
-function adminLogin() {
+async function adminLogin() {
   const user = document.getElementById('loginUser').value.trim();
   const pass = document.getElementById('loginPass').value;
-  if (user === ADMIN_CREDENTIALS.username && pass === ADMIN_CREDENTIALS.password) {
+  const r = await _origFetch('/api/admin/login', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: user, password: pass })
+  });
+  if (r.ok) {
+    const d = await r.json();
+    sessionStorage.setItem('adminToken', d.token);
     document.getElementById('loginGate').style.display = 'none';
-    sessionStorage.setItem('adminAuth', '1');
+    document.getElementById('loginError').style.display = 'none';
+    if (typeof loadOverview === 'function') { loadOverview(); loadChats(); loadTickets(); }
   } else {
     document.getElementById('loginError').style.display = 'block';
   }
@@ -21,7 +41,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (el) el.addEventListener('keydown', e => { if (e.key === 'Enter') adminLogin(); });
   });
   // If already authenticated this session, skip gate
-  if (sessionStorage.getItem('adminAuth') === '1') {
+  if (sessionStorage.getItem('adminToken')) {
     document.getElementById('loginGate').style.display = 'none';
   }
 });

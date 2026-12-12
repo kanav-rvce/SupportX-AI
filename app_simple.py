@@ -1,6 +1,7 @@
 from flask import Flask, render_template, request, jsonify
 from flask_socketio import SocketIO, emit, join_room
 import json
+import uuid
 import time
 import os
 import re
@@ -100,7 +101,8 @@ except ImportError as e:
             return {'available': False, 'service': 'Not configured'}
 
 app = Flask(__name__)
-app.config['SECRET_KEY'] = 'dev-secret-key'
+app.config['SECRET_KEY'] = os.getenv('SECRET_KEY', 'dev-secret-key')
+IS_SERVERLESS = bool(os.getenv('VERCEL'))
 socketio = SocketIO(app, cors_allowed_origins="*", async_mode='threading')
 
 # Initialize session manager with persistent storage
@@ -825,17 +827,16 @@ def handle_connect():
 def handle_disconnect():
     print(f"Client disconnected: {request.sid}")
 
-@socketio.on('user_message')
-def handle_user_message(data):
+def process_user_message(data, sid):
+    """Shared chat pipeline for Socket.IO and the HTTP /api/chat endpoint. Returns the reply dict (or None)."""
     try:
         message = data.get('message', '').strip()
-        session_id = data.get('session_id') or request.sid
+        session_id = data.get('session_id') or sid
         
         print(f"📝 Received message: '{message}' from session: {session_id}")
         
         if not message:
-            emit('bot_message', {"message": "I didn't receive any message. Could you please try again?"})
-            return
+            return {"message": "I didn't receive any message. Could you please try again?"}
         
         # Analyze sentiment if available
         sentiment_analysis = None
@@ -1008,15 +1009,28 @@ def handle_user_message(data):
             }
         
         # Send response
-        emit('bot_message', response_data)
+        return response_data
         
     except Exception as e:
         print(f"❌ Error processing message: {e}")
         import traceback
         traceback.print_exc()
-        emit('bot_message', {
-            "message": "I'm sorry, I encountered an issue. Could you please try again?"
-        })
+        return {"message": "I'm sorry, I encountered an issue. Could you please try again?"}
+
+@socketio.on('user_message')
+def handle_user_message(data):
+    reply = process_user_message(data, data.get('session_id') or request.sid)
+    if reply is not None:
+        emit('bot_message', reply)
+
+@app.route('/api/chat', methods=['POST'])
+def api_chat():
+    """HTTP chat endpoint (used where WebSockets are unavailable, e.g. Vercel)."""
+    data = request.get_json(silent=True) or {}
+    sid = data.get('session_id') or ('http-' + uuid.uuid4().hex[:12])
+    reply = process_user_message(data, sid) or {"message": ""}
+    reply['session_id'] = sid
+    return jsonify(reply)
 
 def get_sentiment_emoji(sentiment: str) -> str:
     """Get emoji representation of sentiment"""
@@ -1154,6 +1168,37 @@ def handle_agent_takeover(data):
     print(f"👤 Agent {agent_name} took over session {session_id}")
 
 # ── Admin API routes ──────────────────────────────────────────────────────────
+
+# ── Admin authentication (server-side) ───────────────────────────────────────
+import hmac, hashlib
+ADMIN_USERNAME = os.getenv('ADMIN_USERNAME', 'admin')
+ADMIN_PASSWORD = os.getenv('ADMIN_PASSWORD', 'admin123')
+
+def _admin_token():
+    key = app.config['SECRET_KEY'].encode()
+    return hmac.new(key, f"{ADMIN_USERNAME}:{ADMIN_PASSWORD}".encode(), hashlib.sha256).hexdigest()
+
+@app.route('/api/config')
+def api_config():
+    return jsonify({'realtime': not IS_SERVERLESS})
+
+@app.route('/api/admin/login', methods=['POST'])
+def admin_login_api():
+    d = request.get_json(silent=True) or {}
+    ok = hmac.compare_digest(str(d.get('username', '')), ADMIN_USERNAME) and \
+         hmac.compare_digest(str(d.get('password', '')), ADMIN_PASSWORD)
+    if not ok:
+        return jsonify({'success': False}), 401
+    return jsonify({'success': True, 'token': _admin_token()})
+
+@app.before_request
+def require_admin_token():
+    if request.path.startswith('/api/admin/') and request.path != '/api/admin/login' \
+            and request.method != 'OPTIONS':
+        supplied = request.headers.get('X-Admin-Token', '')
+        if not hmac.compare_digest(supplied, _admin_token()):
+            return jsonify({'error': 'Unauthorized'}), 401
+
 @app.route('/admin')
 def admin_dashboard():
     return render_template('admin.html')

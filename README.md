@@ -138,6 +138,17 @@ Open http://localhost:5002 — the storefront loads with the SupportX AI chat wi
 
 **API keys (both optional).** Order, refund, customer and escalation features work with no key at all. For general questions, paste a free key into `.env`: [Google AI Studio](https://aistudio.google.com/apikey) for `GEMINI_API_KEY`, and optionally [Groq](https://console.groq.com/keys) for `GROQ_API_KEY` as an automatic backup. `.env` is gitignored, so your keys are never committed.
 
+## Admin dashboard
+
+Open `http://localhost:5002/admin` and sign in with:
+
+- **Username:** `admin`
+- **Password:** `admin123`
+
+Login is checked on the server. To change the credentials, set the `ADMIN_USERNAME` and `ADMIN_PASSWORD` environment variables (the values above are the defaults).
+
+**Live demo:** https://supportx-ai.vercel.app (chat runs over HTTP there; live agent takeover needs the local Socket.IO server).
+
 ## Try it: sample prompts
 
 Start the app, open http://localhost:5002, click the chat bubble, and paste any of these. Every order and customer ID below exists in the bundled dataset.
