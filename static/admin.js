@@ -4,11 +4,14 @@
 // Server-side login: the token is sent with every /api/admin request.
 const _origFetch = window.fetch.bind(window);
 window.fetch = (url, opts = {}) => {
-  if (typeof url === 'string' && url.startsWith('/api/admin/') && url !== '/api/admin/login') {
+  const isAdminApi = typeof url === 'string' && url.startsWith('/api/admin/') && url !== '/api/admin/login';
+  const hadToken = !!sessionStorage.getItem('adminToken');
+  if (isAdminApi) {
     opts.headers = Object.assign({}, opts.headers, { 'X-Admin-Token': sessionStorage.getItem('adminToken') || '' });
   }
   return _origFetch(url, opts).then(r => {
-    if (r.status === 401 && typeof url === 'string' && url.startsWith('/api/admin/')) {
+    // Only a request that was sent WITH a token can mean "session expired"; requests fired before sign-in must not re-open the gate.
+    if (r.status === 401 && isAdminApi && hadToken) {
       sessionStorage.removeItem('adminToken');
       document.getElementById('loginGate').style.display = 'flex';
     }
