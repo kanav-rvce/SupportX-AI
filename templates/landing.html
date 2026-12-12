@@ -6,9 +6,9 @@
 <meta name="description" content="SupportX AI is an agentic customer-support platform: an AI agent that resolves orders, refunds and billing questions, answers anything like ChatGPT, and hands off to your team when it matters."/>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet"/>
 <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet"/>
-<link rel="stylesheet" href="{{ url_for('static', filename='landing.css') }}?v=8"/>
+<link rel="stylesheet" href="{{ url_for('static', filename='landing.css') }}?v=10"/>
 <link rel="stylesheet" href="{{ url_for('static', filename='chat_widget.css') }}?v=1"/>
-<link rel="stylesheet" href="{{ url_for('static', filename='widget_skin.css') }}?v=5"/>
+<link rel="stylesheet" href="{{ url_for('static', filename='widget_skin.css') }}?v=6"/>
 </head>
 <body>
 <header class="nav"><div class="wrap">
@@ -156,10 +156,14 @@
 
 <footer><div class="wrap">
   <div class="fgrid">
-    <div><a class="logo" href="/"><i class="fas fa-headset"></i>SupportX AI</a><p>Agentic customer support for modern businesses.</p></div>
-    <div><h5>Product</h5><ul><li><a href="#platform">Platform</a></li><li><a href="#how">How it works</a></li><li><a href="#features">Features</a></li></ul></div>
-    <div><h5>Company</h5><ul><li><a href="/admin">Admin console</a></li></ul></div>
-    <div><h5>Resources</h5><ul><li><a href="https://github.com/kanav-rvce/SupportX-AI">GitHub</a></li></ul></div>
+    <div><a class="logo" href="/"><i class="fas fa-headset"></i>SupportX AI</a><p>Agentic customer support for modern businesses.</p>
+      <div class="social">
+        <a href="https://www.linkedin.com/in/kanav1310" target="_blank" rel="noopener" aria-label="Kanav Bansal on LinkedIn" title="Kanav Bansal"><i class="fab fa-linkedin-in"></i></a>
+        <a href="https://www.linkedin.com/in/varad-bidada/" target="_blank" rel="noopener" aria-label="Varad Bidada on LinkedIn" title="Varad Bidada"><i class="fab fa-linkedin-in"></i></a>
+      </div></div>
+    <div><h5>Product</h5><ul><li><a href="#platform">Platform</a></li><li><a href="#how">How it works</a></li><li><a href="#features">Features</a></li><li><a href="#" onclick="openChat();return false;">Talk to our AI</a></li></ul></div>
+    <div><h5>Company</h5><ul><li><a href="/admin">Admin console</a></li><li><a href="https://www.linkedin.com/in/kanav1310" target="_blank" rel="noopener">Kanav Bansal</a></li><li><a href="https://www.linkedin.com/in/varad-bidada/" target="_blank" rel="noopener">Varad Bidada</a></li></ul></div>
+    <div><h5>Resources</h5><ul><li><a href="https://github.com/kanav-rvce/SupportX-AI" target="_blank" rel="noopener">GitHub</a></li><li><a href="https://github.com/kanav-rvce/SupportX-AI#getting-started" target="_blank" rel="noopener">Setup guide</a></li><li><a href="https://github.com/kanav-rvce/SupportX-AI#try-it-sample-prompts" target="_blank" rel="noopener">Sample prompts</a></li><li><a href="https://github.com/kanav-rvce/SupportX-AI/issues" target="_blank" rel="noopener">Report an issue</a></li></ul></div>
   </div>
   <div class="fb"><span>&copy; 2026 SupportX AI. All rights reserved.</span><span>Made by Kanav Bansal and Varad Bidada</span></div>
 </div></footer>
