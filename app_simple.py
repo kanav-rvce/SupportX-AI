@@ -1405,6 +1405,8 @@ def admin_agents():
             print(f"⚠️ Agents fetch error: {e}")
     return jsonify([])
 
+DEMO_AGENTS = {'AGT001': 'Kanav', 'AGT002': 'Varad'}
+
 @app.route('/api/admin/agent/login', methods=['POST'])
 def admin_agent_login():
     from data.db import get_connection, is_db_available
@@ -1423,6 +1425,9 @@ def admin_agent_login():
                     return jsonify({'success': True, 'name': row[0]})
         except Exception as e:
             print(f"⚠️ Agent login error: {e}")
+    elif data.get('auto') is True and agent_id in DEMO_AGENTS:
+        # No database (e.g. the hosted demo): let the signed-in admin go online as a demo agent.
+        return jsonify({'success': True, 'name': DEMO_AGENTS[agent_id], 'demo': True})
     return jsonify({'success': False})
 
 @app.route('/api/admin/agent/logout', methods=['POST'])
