@@ -1417,7 +1417,8 @@ def admin_agent_login():
             with conn.cursor() as cur:
                 cur.execute("SELECT name, password FROM agents WHERE agent_id=%s", (agent_id,))
                 row = cur.fetchone()
-                if row and row[1] == password:
+                # `auto` is only honoured here because /api/admin/* already requires a valid admin login
+                if row and (data.get('auto') is True or row[1] == password):
                     cur.execute("UPDATE agents SET is_online=TRUE, last_seen=NOW() WHERE agent_id=%s", (agent_id,))
                     return jsonify({'success': True, 'name': row[0]})
         except Exception as e:

@@ -149,7 +149,7 @@ Open `http://localhost:5002/admin` and sign in with:
 
 Login is checked on the server. To change the credentials, set the `ADMIN_USERNAME` and `ADMIN_PASSWORD` environment variables (the values above are the defaults).
 
-**Live demo:** https://supportx-ai.vercel.app (chat runs over HTTP there; live agent takeover needs the local Socket.IO server).
+**Live demo:** https://supportx-ai.vercel.app. The chat bot works there, but the admin console is read-only and mostly empty (no database, no WebSockets on serverless; an info icon in the console explains this). Run the app locally for conversations, tickets, live agents and takeover.
 
 ## Try it: sample prompts
 

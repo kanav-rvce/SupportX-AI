@@ -361,11 +361,12 @@ async function saveSettings() {
 // ── Agent login / logout ──────────────────────────────────────────────────────
 async function agentLogin() {
   const agentId  = document.getElementById('agentSelect').value;
-  const password = document.getElementById('agentPassword').value;
-  if (!agentId || !password) { alert('Select agent and enter password'); return; }
+  const pwEl = document.getElementById('agentPassword');
+  const auto = pwEl.dataset.auto === '1';
+  if (!agentId || !pwEl.value) { alert('Select an agent first'); return; }
   const r = await fetch('/api/admin/agent/login', {
     method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({ agent_id: agentId, password })
+    body: JSON.stringify(auto ? { agent_id: agentId, auto: true } : { agent_id: agentId, password: pwEl.value })
   });
   const d = await r.json();
   if (d.success) {
@@ -476,3 +477,21 @@ function mostCommon(arr) {
   arr.forEach(v => freq[v] = (freq[v]||0)+1);
   return Object.keys(freq).sort((a,b) => freq[b]-freq[a])[0] || 'NEUTRAL';
 }
+
+
+// Picking an agent fills the password box automatically (the console is already signed in as admin).
+function autofillAgent() {
+  const sel = document.getElementById('agentSelect');
+  const pw = document.getElementById('agentPassword');
+  if (sel.value) { pw.value = '••••••••'; pw.dataset.auto = '1'; }
+  else { pw.value = ''; pw.dataset.auto = ''; }
+}
+
+// Hosted (serverless) deployments: show the info icon explaining the limits.
+fetch('/api/config').then(r => r.json()).then(c => {
+  if (c && c.realtime === false) document.getElementById('hostedInfo').style.display = 'inline-block';
+}).catch(() => {});
+document.addEventListener('click', e => {
+  const w = document.getElementById('hostedInfo');
+  if (w && !w.contains(e.target)) w.classList.remove('open');
+});

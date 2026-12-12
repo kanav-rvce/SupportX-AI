@@ -57,12 +57,12 @@
   <div class="agent-login-panel">
     <div class="agent-status-indicator" id="agentStatusDot"></div>
     <div id="agentLoginArea">
-      <select id="agentSelect">
+      <select id="agentSelect" onchange="autofillAgent()">
         <option value="">Select Agent</option>
         <option value="AGT001">Kanav</option>
         <option value="AGT002">Varad</option>
       </select>
-      <input type="password" id="agentPassword" placeholder="Password"/>
+      <input type="password" id="agentPassword" placeholder="Password (auto-filled)" oninput="this.dataset.auto=''"/>
       <button id="agentLoginBtn" onclick="agentLogin()">Go Online</button>
     </div>
     <div id="agentOnlineArea" style="display:none">
@@ -79,6 +79,19 @@
   <header class="dash-header">
     <h1 id="tabTitle">Overview</h1>
     <div class="header-right">
+      <span class="info-wrap" id="hostedInfo" style="display:none">
+        <button type="button" class="info-btn" aria-label="About this hosted demo" onclick="this.parentElement.classList.toggle('open')"><i class="fas fa-circle-info"></i></button>
+        <div class="info-pop">
+          <b>Hosted demo: limited features</b>
+          <p>This copy runs on Vercel, which uses short-lived serverless functions. That means:</p>
+          <ul>
+            <li>No live (WebSocket) connections, so live agent takeover and real-time updates don't work.</li>
+            <li>No shared memory or database is attached, so conversations, tickets, live agents and settings show <b>0 / empty</b>.</li>
+            <li>The chat bot itself works normally.</li>
+          </ul>
+          <p>To use the full console (live chats, tickets, takeover, settings), run it locally. Steps are in the README on GitHub.</p>
+        </div>
+      </span>
       <span class="live-dot"></span>
       <span id="liveCount">0 active users</span>
     </div>

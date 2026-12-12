@@ -179,3 +179,12 @@ body { font-family:'Inter',-apple-system,'Segoe UI',sans-serif; }
 .btn-primary, .btn-take, #agentLoginBtn { border-radius:6px; }
 .toast { background:#fff; color:#1b2a41; box-shadow:0 8px 24px rgba(3,45,96,.18); }
 ::-webkit-scrollbar-track { background:#eef2f8; }
+
+/* hosted-demo info icon */
+.info-wrap{position:relative;display:inline-block;margin-right:6px}
+.info-btn{background:none;border:none;color:#0176d3;font-size:19px;cursor:pointer;padding:2px 4px;line-height:1}
+.info-btn:hover{color:#014486}
+.info-pop{display:none;position:absolute;right:0;top:32px;width:360px;background:#fff;border:1px solid #d8dde6;border-radius:12px;box-shadow:0 16px 40px rgba(3,45,96,.22);padding:16px 18px;z-index:200;text-align:left;font-size:13px;color:#2e3f5c;line-height:1.5}
+.info-pop b{color:#032d60;display:block;margin-bottom:6px;font-size:14px}
+.info-pop ul{margin:8px 0 8px 18px}.info-pop li{margin-bottom:5px}
+.info-wrap:hover .info-pop,.info-wrap.open .info-pop{display:block}
