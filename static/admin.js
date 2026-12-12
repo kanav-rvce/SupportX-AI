@@ -35,15 +35,14 @@ async function adminLogin() {
 }
 
 // Allow Enter key on login form
+sessionStorage.removeItem('adminToken'); // always require a fresh sign-in when the console is opened
 document.addEventListener('DOMContentLoaded', () => {
   ['loginUser','loginPass'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.addEventListener('keydown', e => { if (e.key === 'Enter') adminLogin(); });
   });
   // If already authenticated this session, skip gate
-  if (sessionStorage.getItem('adminToken')) {
-    document.getElementById('loginGate').style.display = 'none';
-  }
+
 });
 
 const socket = io();
@@ -125,10 +124,10 @@ function renderSentimentChart(trend) {
     },
     options: {
       responsive:true,
-      plugins:{ legend:{ labels:{ color:'#94a3b8', font:{size:11} } } },
+      plugins:{ legend:{ labels:{ color:'#5a6b85', font:{size:11} } } },
       scales:{
-        x:{ ticks:{color:'#64748b'}, grid:{color:'#1e293b'} },
-        y:{ ticks:{color:'#64748b'}, grid:{color:'#334155'} }
+        x:{ ticks:{color:'#6b7a90'}, grid:{color:'#eef2f8'} },
+        y:{ ticks:{color:'#6b7a90'}, grid:{color:'#e3e8f0'} }
       }
     }
   });
@@ -145,7 +144,7 @@ function renderResolutionChart(resolved, escalated) {
     },
     options: {
       responsive:true,
-      plugins:{ legend:{ labels:{ color:'#94a3b8', font:{size:12} } } }
+      plugins:{ legend:{ labels:{ color:'#5a6b85', font:{size:12} } } }
     }
   });
 }

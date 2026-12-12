@@ -1,4 +1,4 @@
-from flask import Flask, render_template, request, jsonify
+from flask import Flask, render_template, request, jsonify, redirect
 from flask_socketio import SocketIO, emit, join_room
 import json
 import uuid
@@ -25,7 +25,7 @@ try:
         should_escalate, create_ticket, assign_ticket, resolve_ticket,
         get_open_tickets, get_escalation_config, update_escalation_config,
         increment_failed_count, reset_failed_count, get_failed_count,
-        get_retry_message, detect_pressure
+        get_retry_message, detect_pressure, asks_for_human, human_request_reply
     )
     TICKET_SERVICE_AVAILABLE = True
     print("✅ Ticket service imported successfully")
@@ -250,11 +250,12 @@ STORE_INTENT_RE = re.compile(
 GREETING_RE = re.compile(
     r"^\s*(?:hello|hi+|hey+|hola|namaste|good (?:morning|afternoon|evening))\b[\s!.,]*(?:there|team|bot|supportx(?: ai)?)?[\s!.]*$",
     re.IGNORECASE)
-GREETING_REPLY = ("Hello! I'm SupportX AI, your RVCE Campus Store assistant! I can help you with:\n\n"
-                  "📦 Order tracking (provide order ID like ORD12345)\n👤 Customer details (provide customer ID like CUST0001)\n"
-                  "↩️ Returns and refunds\n💰 Billing questions\n📚 Textbooks and study materials\n💻 Electronics and gadgets\n"
-                  "🎓 Student discounts\n🔧 Technical support (GoPro, laptops, software)\n\n"
-                  "You can also ask me general questions. What can I assist you with today?")
+GREETING_REPLY = ("Hello! I'm SupportX AI, your support assistant. Here's what I can do:\n\n"
+                  "📦 Look up orders and customers (e.g. ORD54582, CUST0001)\n"
+                  "↩️ Help with returns, refunds and billing\n"
+                  "💡 Answer general questions like ChatGPT: explanations, writing, coding, ideas\n"
+                  "🧑‍💼 Bring in a human agent if you need one\n\n"
+                  "What would you like to do?")
 CAPABILITY_RE = re.compile(
     r"\b(?:what (?:can|do|all can) you (?:do|help)|what are your (?:capabilities|features)|"
     r"your capabilities|how can you help|what (?:can|do) you (?:do|offer))\b", re.IGNORECASE)
@@ -268,8 +269,9 @@ CAPABILITY_REPLY = ("👋 **Here's what I can help you with:**\n\n"
                     "🔧 **Tech support**: GoPro, laptops, Smart TV, Microsoft Office\n\n"
                     "💬 I can also answer general questions, like explaining a concept, writing code or giving advice.\n\n"
                     "What would you like help with?")
-TECH_RE = re.compile(r"\b(laptops?|dell|xps|tv|television|camera|microsoft|office|excel|word|powerpoint|software|"
+TECH_RE = re.compile(r"\b(laptops?|dell|xps|tv|television|camera|microsoft|office|excel|ms word|microsoft word|powerpoint|software|"
                      r"device|charger|battery|wifi|router)\b", re.IGNORECASE)
+GENERAL_ASK_RE = re.compile(r"(explain|write|draft|compose|define|what(?:'s| is| are) (?:a|an|the)\b|how (?:does|do) .* work|tell me about|summari[sz]e|translate|give me (?:a|an|some))", re.IGNORECASE)
 NO_LLM_REPLY = ("I can answer general questions once an AI key is configured: add `GEMINI_API_KEY` to your `.env` "
                 "file and restart the app.\n\n"
                 "In the meantime I can help with your store orders, refunds, customer details, returns and tech support. "
@@ -318,7 +320,7 @@ def ask_llm(message, session_history=None):
 
 
 def get_simple_response(message, session_history=None):
-    """Enhanced rule-based responses for RVCE Campus Store with order/customer lookup"""
+    """Enhanced rule-based responses for the store with order/customer lookup"""
     message_lower = message.lower()
     message_upper = message.upper()
     
@@ -330,6 +332,9 @@ def get_simple_response(message, session_history=None):
     if CAPABILITY_RE.search(message):
         return CAPABILITY_REPLY
     is_store_query = bool(STORE_INTENT_RE.search(message_lower)) or bool(ID_LIKE_RE.search(message))
+    # Conceptual / writing requests ("explain ...", "write ...", "what is ...") go to the LLM unless they carry an order or customer ID.
+    if is_store_query and not ID_LIKE_RE.search(message) and not TECH_RE.search(message_lower) and 'gopro' not in message_lower and GENERAL_ASK_RE.match(message_lower.strip()):
+        is_store_query = False
 
     llm_ready = bool(llm_service and llm_service.is_available)
     if not is_store_query and llm_ready:
@@ -403,7 +408,7 @@ def get_simple_response(message, session_history=None):
             return response
         else:
             # Suggest valid order IDs
-            return f"❌ Sorry, I couldn't find order {order_id} in our RVCE campus store records.\n\n💡 **Please check the order ID and try again.**\n\n📋 **Valid order ID examples:**\n• ORD54582 (Groceries - In Transit)\n• ORD63640 (Shoes - Delivered)\n• ORD90495 (Burger - Returned)\n• ORD96616 (Headphones - Refunded)\n• ORD82776 (Burger - Returned)\n\n🔍 **Tip:** Order IDs are usually in your email confirmation. Make sure to include 'ORD' before the numbers!"
+            return f"❌ Sorry, I couldn't find order {order_id} in our store records.\n\n💡 **Please check the order ID and try again.**\n\n📋 **Valid order ID examples:**\n• ORD54582 (Groceries - In Transit)\n• ORD63640 (Shoes - Delivered)\n• ORD90495 (Burger - Returned)\n• ORD96616 (Headphones - Refunded)\n• ORD82776 (Burger - Returned)\n\n🔍 **Tip:** Order IDs are usually in your email confirmation. Make sure to include 'ORD' before the numbers!"
     
     # ── SMART MENU RESPONSES ──────────────────────────────────────────────────
     # Detect "what can you help with" type questions for each category
@@ -448,17 +453,17 @@ def get_simple_response(message, session_history=None):
         'product categories', 'what all products'
     ]):
         return (
-            "🛍️ **Products Available at RVCE Campus Store:**\n\n"
+            "🛍️ **Products Available at the store:**\n\n"
             "💻 **Electronics** - Laptops, smartphones, calculators, accessories\n"
             "📚 **Books & Stationery** - Textbooks, notebooks, pens, lab manuals\n"
-            "👕 **Fashion** - RVCE T-shirts, hoodies, clothing\n"
+            "👕 **Fashion** - T-shirts, hoodies, clothing\n"
             "🎒 **Campus Essentials** - Lab coats, ID holders, uniforms, supplies\n"
             "🍔 **Food & Snacks** - Canteen items, beverages, snacks\n"
             "🏋️ **Sports & Fitness** - Equipment, apparel, accessories\n\n"
             "Ask me about any specific product or category!"
         )
 
-    # What all can you help with (general) - only for RVCE-specific capability questions
+    # What all can you help with (general) - only for our-specific capability questions
     if any(phrase in message_lower for phrase in [
         'what can you help', 'what all can you', 'what do you help',
         'help me with what', 'what are your capabilities', 'what services',
@@ -474,7 +479,7 @@ def get_simple_response(message, session_history=None):
                 "💰 **Billing** - Payment issues, double charges, invoices\n"
                 "🚚 **Delivery** - Campus delivery status and options\n"
                 "📚 **Products** - Books, electronics, campus essentials\n"
-                "🎓 **Student Discounts** - Offers and deals for RVCE students\n"
+                "🎓 **Student Discounts** - Offers and deals for students\n"
                 "🔧 **Tech Support** - GoPro, laptops, Smart TV, Microsoft Office\n\n"
                 "What would you like help with?"
             )
@@ -485,9 +490,9 @@ def get_simple_response(message, session_history=None):
     if any(word in message_lower for word in ['order', 'track', 'status']) and not order_ids and not any(word in message_lower for word in ['return', 'refund', 'cancel']):
         # Check for common variations
         if any(phrase in message_lower for phrase in ['order status', 'track order', 'order number', 'where is my order', 'check my order']):
-            return "📦 **Order Tracking Help:**\n\nI can help you track your RVCE campus store order! Please provide your order ID in one of these formats:\n\n💡 **Examples:**\n• 'Track ORD54582'\n• 'Status of ORD63640'\n• 'Order ORD90495 status'\n• 'Where is my order ORD82776?'\n\n🔍 **Find your order ID:** Check your email confirmation - it starts with 'ORD' followed by numbers.\n\n📋 **Try a sample:** Type 'Track ORD54582' to see how it works!"
+            return "📦 **Order Tracking Help:**\n\nI can help you track your store order! Please provide your order ID in one of these formats:\n\n💡 **Examples:**\n• 'Track ORD54582'\n• 'Status of ORD63640'\n• 'Order ORD90495 status'\n• 'Where is my order ORD82776?'\n\n🔍 **Find your order ID:** Check your email confirmation - it starts with 'ORD' followed by numbers.\n\n📋 **Try a sample:** Type 'Track ORD54582' to see how it works!"
         else:
-            return "📦 **Order Tracking:**\n\nI can help you track your RVCE campus store order! Please provide your order ID (like ORD12345) and I'll look it up for you.\n\n💡 **Examples:**\n• 'Track order ORD54582'\n• 'Status of ORD63640'\n\n🔍 **Tip:** Your order ID is in your email confirmation!"
+            return "📦 **Order Tracking:**\n\nI can help you track your store order! Please provide your order ID (like ORD12345) and I'll look it up for you.\n\n💡 **Examples:**\n• 'Track order ORD54582'\n• 'Status of ORD63640'\n\n🔍 **Tip:** Your order ID is in your email confirmation!"
     
     # Customer details (general)
     if any(word in message_lower for word in ['customer', 'details', 'info']) and not customer_ids:
@@ -507,41 +512,41 @@ def get_simple_response(message, session_history=None):
         return "💻 **Dell XPS/Laptop Power Issues:**\n\n1️⃣ **Try different outlet** - Test with a different power outlet\n2️⃣ **Battery reset** - Remove battery, hold power button for 15 seconds, reconnect\n3️⃣ **Check power adapter** - Ensure the power adapter LED is lit\n4️⃣ **AC only test** - Try powering on without battery (AC adapter only)\n5️⃣ **Original charger** - Make sure you're using the original Dell adapter\n\n⚡ Need a replacement charger? Check our electronics section!"
     
     # Microsoft Office/Software issues
-    if any(word in message_lower for word in ['microsoft', 'office', 'account', 'subscription', 'word', 'excel', 'powerpoint']):
+    if re.search(r"\b(microsoft|ms office|office 365|excel|powerpoint|ms word|word document)\b", message_lower):
         return "🏢 **Microsoft Office Help:**\n\n1️⃣ **Sign out and in** - Try signing out and back into your account\n2️⃣ **Clear cache** - Clear your browser cache and cookies\n3️⃣ **Account recovery** - Use Microsoft Account recovery tool\n4️⃣ **Check subscription** - Verify subscription status in Microsoft account dashboard\n5️⃣ **Contact Microsoft** - For billing issues, contact Microsoft support directly\n\n📚 Need Office for students? Check our software section for student discounts!"
     
     # GENERAL PATTERNS (after specific ones)
     # Billing issues
     if any(word in message_lower for word in ['billing', 'payment', 'charge', 'money']):
-        return "I can help with billing questions for your RVCE campus store purchases! Please let me know what specific billing issue you're experiencing, and I'll do my best to assist you."
+        return "I can help with billing questions for your store purchases! Please let me know what specific billing issue you're experiencing, and I'll do my best to assist you."
     
     # Delivery issues
     if any(word in message_lower for word in ['delivery', 'shipping', 'arrived', 'late', 'campus']):
-        return "I can help with campus delivery concerns! We offer delivery to RVCE hostels and campus locations. Please provide your order ID and I'll check the delivery status for you."
+        return "I can help with campus delivery concerns! We offer delivery to your address or campus pickup points. Please provide your order ID and I'll check the delivery status for you."
     
     # Books and textbooks
     if any(word in message_lower for word in ['book', 'textbook', 'notes', 'study']):
-        return "Looking for textbooks or study materials? Our RVCE campus store has a wide selection of engineering textbooks, reference books, and study guides. What subject or book are you looking for?"
+        return "Looking for textbooks or study materials? Our store has a wide selection of engineering textbooks, reference books, and study guides. What subject or book are you looking for?"
     
     # Electronics (GENERAL - after specific laptop issues)
     if any(word in message_lower for word in ['phone', 'electronics', 'gadget']) and 'laptop' not in message_lower:
-        return "We have great deals on electronics for RVCE students! From laptops and smartphones to calculators and accessories. Are you looking for something specific?"
+        return "We have great deals on electronics for students! From laptops and smartphones to calculators and accessories. Are you looking for something specific?"
     
     # Student discounts
     if any(word in message_lower for word in ['discount', 'student', 'offer', 'deal']):
-        return "Yes! We offer special student discounts for RVCE students. Show your student ID to get up to 50% off on electronics, books, and campus essentials. What are you interested in purchasing?"
+        return "Yes! We offer special student discounts for students. Show your student ID to get up to 50% off on electronics, books, and campus essentials. What are you interested in purchasing?"
     
     # Campus essentials
     if any(word in message_lower for word in ['lab coat', 'id card', 'uniform', 'supplies']):
-        return "We stock all RVCE campus essentials including lab coats, ID card holders, uniforms, and laboratory supplies. What specific items do you need?"
+        return "We stock all campus essentials including lab coats, ID card holders, uniforms, and laboratory supplies. What specific items do you need?"
     
     # General returns and refunds (after specific return requests)
     if any(word in message_lower for word in ['return', 'refund', 'cancel']) and 'my order' not in message_lower:
-        return "I understand you'd like to return or cancel an item from your RVCE campus store purchase. I can help you with that! Please provide your order ID so I can assist you with the return process."
+        return "I understand you'd like to return or cancel an item from your store purchase. I can help you with that! Please provide your order ID so I can assist you with the return process."
     
     # Returns and refunds (SPECIFIC - before general order tracking)
     if any(phrase in message_lower for phrase in ['return my order', 'refund my order', 'cancel my order', 'want to return', 'need refund']):
-        return "↩️ **Return Process:**\n\nI understand you'd like to return or cancel an item from your RVCE campus store purchase. I can help you with that!\n\n**To process your return:**\n1️⃣ **Provide your order ID** (like ORD12345)\n2️⃣ **Tell me the reason** for the return\n3️⃣ **I'll check eligibility** and process your request\n\n📋 **Return Policy:** 30 days for most items, 7 days for electronics\n💰 **Refunds:** Processed within 3-5 business days\n\nWhat's your order ID?"
+        return "↩️ **Return Process:**\n\nI understand you'd like to return or cancel an item from your store purchase. I can help you with that!\n\n**To process your return:**\n1️⃣ **Provide your order ID** (like ORD12345)\n2️⃣ **Tell me the reason** for the return\n3️⃣ **I'll check eligibility** and process your request\n\n📋 **Return Policy:** 30 days for most items, 7 days for electronics\n💰 **Refunds:** Processed within 3-5 business days\n\nWhat's your order ID?"
     
     # General technical issues
     if any(word in message_lower for word in ['device not working', 'hardware failure', 'software crash', 'system error', 'technical problem']):
@@ -549,7 +554,7 @@ def get_simple_response(message, session_history=None):
     
     # General greetings
     if any(word in message_lower for word in ['hello', 'hi', 'hey', 'good morning', 'good afternoon']):
-        return "Hello! I'm SupportX AI, your RVCE Campus Store assistant! I can help you with:\n\n📦 Order tracking (provide order ID like ORD12345)\n👤 Customer details (provide customer ID like CUST0001)\n↩️ Returns and refunds\n💰 Billing questions\n📚 Textbooks and study materials\n💻 Electronics and gadgets\n🎓 Student discounts\n🔧 Technical support (GoPro, laptops, software)\n\nWhat can I assist you with today?"
+        return "Hello! I'm SupportX AI, your customer-support assistant! I can help you with:\n\n📦 Order tracking (provide order ID like ORD12345)\n👤 Customer details (provide customer ID like CUST0001)\n↩️ Returns and refunds\n💰 Billing questions\n📚 Textbooks and study materials\n💻 Electronics and gadgets\n🎓 Student discounts\n🔧 Technical support (GoPro, laptops, software)\n\nWhat can I assist you with today?"
     
     # Handle standalone numbers that might be order/customer IDs
     if message.strip().isdigit() and len(message.strip()) >= 4:
@@ -587,7 +592,7 @@ def get_simple_response(message, session_history=None):
             if best_match:
                 return best_match.get('answer', '')
     
-    # Help and how-to questions — only for RVCE-specific topics, let Gemini handle general knowledge
+    # Help and how-to questions — only for our-specific topics, let Gemini handle general knowledge
     if any(word in message_lower for word in ['how', 'help', 'guide', 'tutorial', 'instructions', 'steps']):
         print(f"🔍 TRACE: hit help/how handler for '{message}'")
         if any(word in message_lower for word in ['gopro', 'camera']):
@@ -596,7 +601,7 @@ def get_simple_response(message, session_history=None):
             return "📦 **How to Track Orders:**\n\n1️⃣ **Find your order ID** - Check your email confirmation (format: ORD12345)\n2️⃣ **Use chat command** - Type 'Track ORD12345' (replace with your order ID)\n3️⃣ **Check status** - I'll show you real-time order status\n4️⃣ **Get updates** - You'll see delivery progress and estimated time\n\n💡 **Example:** Try saying 'Track ORD54582' to see how it works!"
         elif any(word in message_lower for word in ['return', 'refund']):
             return "↩️ **How to Return Items:**\n\n1️⃣ **Get your order ID** - Find it in your email confirmation\n2️⃣ **Contact us** - Tell me your order ID and reason for return\n3️⃣ **Return approval** - I'll process your return request\n4️⃣ **Package item** - Use original packaging if possible\n5️⃣ **Drop off** - Bring to campus store or schedule pickup\n\n📋 **Return Policy:** 30 days for most items, 7 days for electronics"
-        # For general "how" questions not related to RVCE topics, fall through to Gemini below
+        # For general "how" questions not related to our topics, fall through to Gemini below
         elif not any(word in message_lower for word in ['order', 'track', 'return', 'refund', 'delivery', 'product', 'book', 'discount', 'campus', 'rvce']):
             pass  # fall through to Gemini
         else:
@@ -624,11 +629,15 @@ def get_simple_response(message, session_history=None):
             return response
 
     # Default response with smart suggestions
-    return "I'm SupportX AI, here to help with your RVCE campus shopping needs! 🎯\n\n**I can help you with:**\n📦 **Order tracking** - Say 'Track ORD12345'\n👤 **Customer details** - Say 'Details of CUST0001'\n🎥 **Tech support** - Ask 'How does GoPro work?'\n💻 **Device help** - Say 'Laptop not working'\n📚 **Product info** - Ask about textbooks, electronics\n🎓 **Student discounts** - Ask about available offers\n↩️ **Returns & refunds** - Get help with returns\n💰 **Billing questions** - Resolve payment issues\n\n💡 **Quick tip:** Be specific about what you need help with, and I'll provide detailed step-by-step guidance!\n\n**What would you like assistance with today?**"
+    return "I'm SupportX AI, here to help with your shopping needs! 🎯\n\n**I can help you with:**\n📦 **Order tracking** - Say 'Track ORD12345'\n👤 **Customer details** - Say 'Details of CUST0001'\n🎥 **Tech support** - Ask 'How does GoPro work?'\n💻 **Device help** - Say 'Laptop not working'\n📚 **Product info** - Ask about textbooks, electronics\n🎓 **Student discounts** - Ask about available offers\n↩️ **Returns & refunds** - Get help with returns\n💰 **Billing questions** - Resolve payment issues\n\n💡 **Quick tip:** Be specific about what you need help with, and I'll provide detailed step-by-step guidance!\n\n**What would you like assistance with today?**"
 
 @app.route('/')
-def index():
-    return render_template('ecommerce_simple.html')
+def landing_page():
+    return render_template('landing.html')
+
+@app.route('/demo')
+def demo_redirect():
+    return redirect('/')
 
 @app.route('/basic')
 def basic_chat():
@@ -636,7 +645,7 @@ def basic_chat():
 
 @app.route('/ecommerce')
 def ecommerce():
-    return render_template('ecommerce_simple.html')
+    return redirect('/')
 
 @app.route('/debug')
 def debug():
@@ -891,7 +900,8 @@ def process_user_message(data, sid):
             # Escalate only on an explicit request for a human, or when the customer keeps
             # pressing for help (consecutive insistent/repeated messages about their issue).
             previous_user_msgs = [m.get('user') for m in session_history if isinstance(m, dict) and m.get('user')]
-            if detect_pressure(message, previous_user_msgs, sentiment_analysis):
+            human_asked = asks_for_human(message)
+            if human_asked or detect_pressure(message, previous_user_msgs, sentiment_analysis):
                 pressure_count = increment_failed_count(session_id)
             else:
                 reset_failed_count(session_id)
@@ -924,7 +934,10 @@ def process_user_message(data, sid):
                 reset_failed_count(session_id)
 
         # ── Generate bot response (if not escalated) ──────────────────────────
-        if not escalated:
+        if not escalated and TICKET_SERVICE_AVAILABLE and human_asked:
+            # Asked for a human, but not enough times yet: let the bot try first.
+            response = human_request_reply(1 + sum(1 for m in previous_user_msgs if asks_for_human(m)))
+        elif not escalated:
             if sentiment_analysis and sentiment_analysis.get('analysis_available'):
                 response = get_enhanced_response_with_sentiment(message, sentiment_analysis, session_history)
             else:
@@ -1238,10 +1251,10 @@ def admin_stats():
                 stats['sentiment_counts'] = {'positive': pos, 'negative': neg, 'neutral': neu}
                 # Sentiment trend (last 24h by hour)
                 cur.execute("""
-                    SELECT DATE_TRUNC('hour', TO_TIMESTAMP(last_activity)) as hr,
+                    SELECT DATE_TRUNC('hour', last_activity) as hr,
                            sentiment_history
                     FROM sessions
-                    WHERE last_activity > EXTRACT(EPOCH FROM NOW() - INTERVAL '24 hours')
+                    WHERE last_activity > NOW() - INTERVAL '24 hours'
                     ORDER BY hr
                 """)
                 rows = cur.fetchall()

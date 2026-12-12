@@ -1,6 +1,6 @@
 # SupportX AI
 
-**Multi-agent customer support for a campus e-commerce store: deterministic intent routing, sentiment-aware responses, and LLM fallback over WebSocket.**
+**Agentic customer-support platform for businesses: an AI agent that resolves orders, refunds and billing from real data, answers general questions like ChatGPT, and hands off to a human when it matters.**
 
 ![Python](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)
 ![Flask](https://img.shields.io/badge/Flask-2.3-000000?logo=flask&logoColor=white)
@@ -8,12 +8,18 @@
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)
 ![Gemini](https://img.shields.io/badge/Google_Gemini-LLM-4285F4)
 
-Campus store support queues are dominated by a handful of repetitive intents — where is my order, how do I return this, why was I charged twice — arriving at all hours. Generic chatbots answer these poorly because they lack store data, forget the conversation between turns, and respond identically whether the student is calm or furious.
+Support queues are dominated by a handful of repetitive intents — where is my order, how do I return this, why was I charged twice — arriving at all hours. Generic chatbots answer these poorly because they lack store data, forget the conversation between turns, and respond identically whether the customer is calm or furious.
 
 SupportX AI is a full-stack assistant that fixes each of those gaps deliberately: store intents are answered deterministically from a real order database, every turn is stored in a persistent session, and the response tone adapts to detected sentiment — with a Gemini LLM as the fallback layer for everything the rules do not cover.
 
-![SupportX AI chat widget embedded in the RVCE campus storefront](docs/screenshots/chat-widget.png)
-*The assistant embedded in the storefront: quick actions, voice input/mute, live connection status.*
+![SupportX AI landing page](docs/screenshots/landing-hero.png)
+*The landing page: a B2B product site with the SupportX AI chat widget on every screen.*
+
+![SupportX AI chat widget](docs/screenshots/chat-widget.png)
+*The chat widget: connect to an agent, quick actions for store and general questions, voice input, mute control.*
+
+![SupportX AI answering a general question](docs/screenshots/chat-conversation.png)
+*A general question answered like ChatGPT, alongside store features such as order lookup.*
 
 **Contents:** [Problem](#the-problem) · [Highlights](#highlights) · [Architecture](#architecture) · [Conversation pipeline](#conversation-pipeline) · [Sentiment and escalation](#sentiment-and-escalation) · [Data](#data) · [Voice](#voice) · [Setup](#getting-started) · [Try it](#try-it-sample-prompts) · [Troubleshooting](#troubleshooting) · [Testing](#running-the-test-suite) · [Project structure](#project-structure) · [Limitations](#scope-and-limitations)
 
@@ -28,25 +34,21 @@ SupportX AI is a full-stack assistant that fixes each of those gaps deliberately
 | One monolithic response function | Five specialised agents behind a router with confidence-based selection |
 | Page refresh to see replies | Socket.IO streams responses, typing indicators, and status in real time |
 
-### Storefront
-![Shop @RVCE storefront](docs/screenshots/storefront.png)
-*The campus-store frontend the assistant serves, with an unread-message badge on the chat launcher.*
-
 ## Highlights
 
 - **Hybrid routing.** Store queries (orders, refunds, customers, returns, billing, tech support) are answered deterministically from the database in under 100 ms. Everything else (general knowledge, coding help, small talk) goes to an LLM with conversation memory and answers like ChatGPT would, without a store sales pitch. Gemini is the primary provider, and Groq or xAI take over automatically if it fails. With no API key the store features still work; only general answers are limited.
 - **Multi-agent decomposition.** A `RouterAgent` scores each message and delegates to `OrderAgent`, `SupportAgent`, `ProductAgent`, or `GeneralAgent`. Agents share session context and a dialogue-state manager resolves follow-ups such as "what is its status?" after an order ID was already mentioned.
 - **Sentiment-aware responses.** A local, zero-dependency engine classifies each message as positive, negative, neutral, or mixed, with insult detection and weighted strong-negative scoring. Negative sentiment prepends empathetic framing.
-- **Escalation only when it matters.** A ticket is opened when a customer keeps pressing for help on an order (insisting, repeating, urgent follow-ups) or explicitly asks for a human, never because a general question went unanswered.
+- **Escalation only when it matters.** A ticket is opened when a customer keeps pressing for help on an order (insisting, repeating, urgent follow-ups) or repeatedly asks for a human (the bot gets a few turns to help first), never because a general question went unanswered.
 - **Dual storage.** PostgreSQL for orders, customers, tickets, and sessions; automatic fallback to JSON files when no database is configured, so a fresh clone runs with zero infrastructure.
 - **Voice in and out.** Browser Web Speech API for input; pyttsx3 (server) and SpeechSynthesis (client) for spoken replies, with working mute/unmute state.
-- **Real-time frontend.** A storefront with the assistant embedded as a chat widget: quick actions, typing indicators, connection status, and a sentiment dashboard for the admin.
+- **Landing page and chat widget.** A B2B landing page with the assistant embedded as a floating chat widget: quick actions, typing indicators, voice input, and an admin console with sentiment and ticket views.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    UI["Browser storefront<br/>+ chat widget"] -->|Socket.IO| SRV["Flask + Socket.IO"]
+    UI["Landing page<br/>+ chat widget"] -->|Socket.IO| SRV["Flask + Socket.IO"]
     SRV --> RT["RouterAgent<br/>intent + confidence"]
     RT -->|order / customer| OA["OrderAgent"]
     RT -->|returns / billing / escalation| SA["SupportAgent"]
@@ -134,7 +136,7 @@ cp .env.example .env          # add GEMINI_API_KEY (optional: store features wor
 python3 app_simple.py
 ```
 
-Open http://localhost:5002 — the storefront loads with the SupportX AI chat widget in the corner.
+Open http://localhost:5002 — the landing page loads; click **Talk to our AI** (or the chat bubble) to open the assistant.
 
 **API keys (both optional).** Order, refund, customer and escalation features work with no key at all. For general questions, paste a free key into `.env`: [Google AI Studio](https://aistudio.google.com/apikey) for `GEMINI_API_KEY`, and optionally [Groq](https://console.groq.com/keys) for `GROQ_API_KEY` as an automatic backup. `.env` is gitignored, so your keys are never committed.
 
@@ -258,8 +260,9 @@ services/            Local rules-based sentiment engine
 memory/              SessionManager — JSON and PostgreSQL persistence
 data/                DB layer, order access, ticket service, migration
 datasets/            Customers, orders, FAQs, labelled tickets
-templates/           Storefront, admin, sentiment dashboard
-static/              Chat widget JS, storefront CSS
+templates/           Landing page, admin console, sentiment dashboard
+static/              Landing and widget CSS, chat widget JS, admin JS
+api/                 Vercel serverless entry point
 tests/               Scenario scripts and integration suite
 scripts/             Dataset utilities and demo scripts
 docs/dev-notes/      Development logs from each build phase
@@ -267,10 +270,10 @@ docs/dev-notes/      Development logs from each build phase
 
 ## Scope and limitations
 
-- The order and customer data is synthetic, built for a campus-store simulation.
+- The order and customer data is synthetic, built for a demo store.
 - Sentiment analysis is rules-based, not a trained model — it misses sarcasm and non-English phrasing.
 - Session storage is file-per-session; there is no horizontal scaling story for the JSON mode.
-- There is no deployment configuration (Docker, Vercel, Heroku, etc.); the app runs locally with `python3 app_simple.py`.
+- The app runs locally with `python3 app_simple.py`. A Vercel configuration is included, but serverless has no WebSockets or shared memory, so chat falls back to HTTP and live agent takeover needs the local Socket.IO server.
 - The Gemini key is a plain environment variable; no rate limiting or key rotation is implemented.
 - Voice input depends on browser support (Chrome/Edge); Safari and Firefox vary.
 - The LLM layer sends conversation context to Google's API (or Groq/xAI on failover), so privacy-sensitive deployments should keep it disabled.

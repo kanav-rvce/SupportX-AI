@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>SupportX AI — Agentic customer support for modern businesses</title>
+<meta name="description" content="SupportX AI is an agentic customer-support platform: an AI agent that resolves orders, refunds and billing questions, answers anything like ChatGPT, and hands off to your team when it matters."/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet"/>
+<link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet"/>
+<link rel="stylesheet" href="{{ url_for('static', filename='landing.css') }}?v=8"/>
+<link rel="stylesheet" href="{{ url_for('static', filename='chat_widget.css') }}?v=1"/>
+<link rel="stylesheet" href="{{ url_for('static', filename='widget_skin.css') }}?v=5"/>
+</head>
+<body>
+<header class="nav"><div class="wrap">
+  <a class="logo" href="/"><i class="fas fa-headset"></i>SupportX AI</a>
+  <nav class="nav-links"><a href="#platform">Platform</a><a href="#how">How it works</a><a href="#features">Features</a><a href="#security">Security</a></nav>
+  <div class="nav-right"><a class="btn btn-o" href="/admin">Admin console</a><a class="btn btn-p" href="#" onclick="openChat();return false;">Talk to our AI</a></div>
+</div></header>
+
+<section class="hero"><div class="wrap">
+  <div class="reveal">
+    <h1>Support that <span>resolves</span>, not just replies.</h1>
+    <p class="lead">SupportX AI puts an AI agent on your support desk. It checks real orders and customers, resolves refunds and billing questions, answers anything like ChatGPT, and brings in your team the moment a customer needs a human.</p>
+    <div class="cta">
+      <a class="btn btn-p" href="#" onclick="openChat();return false;"><i class="fas fa-comments"></i> Talk to our AI</a>
+      <a class="btn btn-o" href="#how"><i class="fas fa-circle-play"></i> See how it works</a>
+    </div>
+    <p class="micro">No credit card needed · Works with your existing data · Human handoff built in</p>
+  </div>
+  <div class="mocks reveal d2">
+    <div class="mock m1">
+      <div class="mock-h"><span class="dot"></span> Order support</div>
+      <div class="mock-b">
+        <div class="b u">Where is my order ORD54582?</div>
+        <div class="tag"><i class="fas fa-database"></i> Looked up <b>ORD54582</b> in your system</div>
+        <div class="b a">It's <b>in transit</b> and arrives Friday. Want the tracking link?</div>
+        <div class="b u">Third time asking, I need a person.</div>
+        <div class="tag"><i class="fas fa-triangle-exclamation"></i> Frustrated · <b>Escalating to a human</b></div>
+      </div>
+    </div>
+    <div class="mock m2">
+      <div class="mock-h"><span class="dot"></span> General questions</div>
+      <div class="mock-b">
+        <div class="b u">Explain a refund policy in simple words</div>
+        <div class="b a">A refund returns your money when an item is faulty, late, or not as described. Most stores need a request within a set window.</div>
+        <div class="b u">Draft a polite reply to a late-delivery complaint</div>
+        <div class="tag"><i class="fas fa-wand-magic-sparkles"></i> Answered by <b>Gemini / Groq</b></div>
+      </div>
+    </div>
+  </div>
+</div></section>
+
+<div class="marquee"><div class="track">
+  <span><i class="fas fa-cart-shopping"></i>E-commerce</span><span><i class="fas fa-graduation-cap"></i>Education</span><span><i class="fas fa-heart-pulse"></i>Healthcare</span><span><i class="fas fa-building-columns"></i>Financial services</span><span><i class="fas fa-plane"></i>Travel</span><span><i class="fas fa-utensils"></i>Food &amp; delivery</span><span><i class="fas fa-bolt"></i>Telecom &amp; utilities</span><span><i class="fas fa-house"></i>Real estate</span>
+  <span><i class="fas fa-cart-shopping"></i>E-commerce</span><span><i class="fas fa-graduation-cap"></i>Education</span><span><i class="fas fa-heart-pulse"></i>Healthcare</span><span><i class="fas fa-building-columns"></i>Financial services</span><span><i class="fas fa-plane"></i>Travel</span><span><i class="fas fa-utensils"></i>Food &amp; delivery</span><span><i class="fas fa-bolt"></i>Telecom &amp; utilities</span><span><i class="fas fa-house"></i>Real estate</span>
+</div></div>
+
+<section class="powers"><div class="wrap center reveal">
+  <div class="eyebrow">SupportX AI</div>
+  <h2 class="big">SupportX AI powers the agentic support desk.</h2>
+  <p class="sub">One platform where AI agents and humans resolve customer conversations together, grounded in your own data.</p>
+  <div class="chips">
+    <span><i class="fas fa-database"></i>Live order lookup</span><span><i class="fas fa-brain"></i>ChatGPT-style answers</span><span><i class="fas fa-face-frown-open"></i>Sentiment detection</span><span><i class="fas fa-headset"></i>Human handoff</span><span><i class="fas fa-microphone"></i>Voice in &amp; out</span>
+  </div>
+  <div class="bigshot">
+    <div class="shot">
+      <div class="shot-bar"><i></i><i></i><i></i><span>SupportX AI · Admin console</span></div>
+      <div class="bigshot-body">
+        <aside><b><i class="fas fa-headset"></i> SupportX AI</b><span class="on"><i class="fas fa-chart-line"></i>Overview</span><span><i class="fas fa-comments"></i>Chats</span><span><i class="fas fa-ticket"></i>Tickets</span><span><i class="fas fa-users"></i>Agents</span><span><i class="fas fa-gear"></i>Settings</span></aside>
+        <main>
+          <div class="kpis k4"><div><small>Total sessions</small><b>1,284</b></div><div><small>Bot-resolved</small><b>86%</b></div><div><small>Escalated</small><b>14%</b></div><div><small>Open tickets</small><b>12</b></div></div>
+          <div class="bars tall"><i style="height:35%"></i><i style="height:52%"></i><i style="height:44%"></i><i style="height:68%"></i><i style="height:58%"></i><i style="height:82%"></i><i style="height:70%"></i><i style="height:92%"></i><i style="height:76%"></i><i style="height:98%"></i></div>
+        </main>
+      </div>
+    </div>
+    <div class="floatchat">
+      <div class="mock-h"><span class="dot"></span> SupportX AI</div>
+      <div class="mock-b"><div class="b u">Refund status for CUST0001?</div><div class="b a">Your refund of ₹1,499 was approved and will reach you in 3 to 5 days.</div></div>
+    </div>
+  </div>
+
+</div></section>
+
+<section id="platform" class="alt"><div class="wrap">
+  <div class="center reveal"><div class="eyebrow">Platform</div><h2>One agent. Every customer conversation.</h2><p class="sub">Everything your support desk needs, powered by an AI agent that takes action.</p></div>
+  <div class="slider-wrap reveal">
+    <div class="slider" id="slider">
+      <div class="scard c1"><i class="fas fa-box-open"></i><h3>Order &amp; customer service</h3><p>Looks up live order status, refunds and customer records, and answers from your data instead of guessing.</p><a href="#" onclick="openChat();return false;">Ask about an order →</a></div>
+      <div class="scard c2"><i class="fas fa-brain"></i><h3>Ask anything, like ChatGPT</h3><p>Customers can ask general questions too. Gemini and Groq with automatic failover keep answers flowing.</p><a href="#" onclick="openChat();return false;">Try a question →</a></div>
+      <div class="scard c3"><i class="fas fa-face-frown-open"></i><h3>Sentiment-aware escalation</h3><p>Detects frustration and sustained pressure, then escalates. It never escalates just because it didn't know an answer.</p><a href="#features">Learn more →</a></div>
+      <div class="scard c4"><i class="fas fa-headset"></i><h3>Human handoff</h3><p>Tickets are created and assigned automatically. Agents take over the same conversation with full context.</p><a href="/admin">Open admin console →</a></div>
+      <div class="scard c5"><i class="fas fa-microphone"></i><h3>Voice in, voice out</h3><p>Customers can speak to the agent and hear replies back, for accessibility and hands-free support.</p><a href="#" onclick="openChat();return false;">Try voice →</a></div>
+      <div class="scard c6"><i class="fas fa-chart-line"></i><h3>Admin analytics</h3><p>Sessions, bot-resolved vs escalated chats, sentiment trends and open tickets in one console.</p><a href="/admin">Open admin console →</a></div>
+    </div>
+  </div>
+</div></section>
+
+<section id="how"><div class="wrap">
+  <div class="center reveal"><div class="eyebrow">How it works</div><h2>From first message to resolution</h2></div>
+  <div class="steps">
+    <div class="step reveal"><div class="n">1</div><h4>Customer asks</h4><p>On your site, by text or voice, in plain language.</p></div>
+    <div class="step reveal d1"><div class="n">2</div><h4>Agent understands</h4><p>Intent, sentiment and any order or customer IDs are detected.</p></div>
+    <div class="step reveal d2"><div class="n">3</div><h4>Agent acts</h4><p>Pulls real data, answers, or hands the question to the language model.</p></div>
+    <div class="step reveal d3"><div class="n">4</div><h4>Humans step in</h4><p>On request or sustained pressure, a ticket is raised and an agent takes over.</p></div>
+  </div>
+</div></section>
+
+<section id="features" class="alt"><div class="wrap">
+  <div class="split reveal">
+    <div><div class="eyebrow">Agentic AI</div><h2>An agent that knows your business</h2><p class="sub">Grounded in your orders and customers, so replies are accurate, not generic.</p>
+      <ul class="list"><li><i class="fas fa-circle-check"></i>Answers order, refund and billing questions from your database</li><li><i class="fas fa-circle-check"></i>Falls back gracefully when no AI key is configured</li><li><i class="fas fa-circle-check"></i>Multi-provider LLM failover for reliability</li></ul></div>
+    <div class="shot">
+      <div class="shot-bar"><i></i><i></i><i></i><span>SupportX · Overview</span></div>
+      <div class="shot-body">
+        <div class="kpis"><div><small>Total sessions</small><b>1,284</b></div><div><small>Bot-resolved</small><b>86%</b></div><div><small>Open tickets</small><b>12</b></div></div>
+        <div class="bars"><i style="height:38%"></i><i style="height:55%"></i><i style="height:46%"></i><i style="height:72%"></i><i style="height:64%"></i><i style="height:88%"></i><i style="height:76%"></i></div>
+        <div class="lines"><span></span><span></span><span></span></div>
+      </div>
+    </div>
+  </div>
+  <div class="split rev reveal">
+    <div><div class="eyebrow">Your team, amplified</div><h2>Escalate at the right moment</h2><p class="sub">Escalation is deliberate: an explicit request for a person, or sustained pressure from the customer.</p>
+      <ul class="list"><li><i class="fas fa-circle-check"></i>Automatic ticket creation and agent assignment</li><li><i class="fas fa-circle-check"></i>Agents take over the live conversation</li><li><i class="fas fa-circle-check"></i>Configurable thresholds and keywords</li></ul></div>
+    <div class="shot">
+      <div class="shot-bar"><i></i><i></i><i></i><span>SupportX · Tickets</span></div>
+      <div class="shot-body tick">
+        <div class="trow"><b>#T-1042</b><span>Delivery delayed, customer frustrated</span><em class="o">Open</em></div>
+        <div class="trow"><b>#T-1041</b><span>Refund request for damaged item</span><em class="b">Assigned</em></div>
+        <div class="trow"><b>#T-1039</b><span>Billing: duplicate charge</span><em class="g">Resolved</em></div>
+        <div class="trow"><b>#T-1036</b><span>Wants to speak to a person</span><em class="g">Resolved</em></div>
+      </div>
+    </div>
+  </div>
+  <div class="split reveal">
+    <div><div class="eyebrow">Voice</div><h2>Talk to it, hear it back</h2><p class="sub">Customers can speak their question and listen to the answer, in the same chat.</p>
+      <ul class="list"><li><i class="fas fa-circle-check"></i>Voice input from the chat box</li><li><i class="fas fa-circle-check"></i>Spoken replies you can toggle off</li></ul></div>
+    <div class="panel"><div class="row"><i class="fas fa-microphone"></i>"Where's my refund?"<em>voice in</em></div><div class="row"><i class="fas fa-volume-high"></i>Spoken answer<em>voice out</em></div></div>
+  </div>
+</div></section>
+
+<section class="statsband"><div class="wrap">
+  <div class="stat reveal"><b data-n="2">0</b><span>LLM providers with automatic failover</span></div>
+  <div class="stat reveal d1"><b data-n="3">0</b><span>consecutive pressure signals trigger escalation</span></div>
+  <div class="stat reveal d2"><b data-n="24" data-s="/7">0</b><span>always-on AI agent</span></div>
+  <div class="stat reveal d3"><b data-n="0">0</b><span>API keys stored in the codebase</span></div>
+</div></section>
+
+<section id="security"><div class="wrap">
+  <div class="center reveal"><div class="eyebrow">Security &amp; control</div><h2>Built to be deployed responsibly</h2><p class="sub">Your keys stay in environment variables, the admin console sits behind a server-side login, and everything runs on your infrastructure.</p></div>
+  <div class="grid3">
+    <div class="card reveal"><div class="ic"><i class="fas fa-key"></i></div><h3>Secrets stay secret</h3><p>API keys live in environment variables, never in the codebase.</p></div>
+    <div class="card reveal d1"><div class="ic"><i class="fas fa-lock"></i></div><h3>Protected admin</h3><p>Admin APIs require a signed login token on every request.</p></div>
+    <div class="card reveal d2"><div class="ic"><i class="fas fa-server"></i></div><h3>Deploy anywhere</h3><p>Run on your laptop, a VM, or serverless with the included configuration.</p></div>
+  </div>
+</div></section>
+
+<footer><div class="wrap">
+  <div class="fgrid">
+    <div><a class="logo" href="/"><i class="fas fa-headset"></i>SupportX AI</a><p>Agentic customer support for modern businesses.</p></div>
+    <div><h5>Product</h5><ul><li><a href="#platform">Platform</a></li><li><a href="#how">How it works</a></li><li><a href="#features">Features</a></li></ul></div>
+    <div><h5>Company</h5><ul><li><a href="/admin">Admin console</a></li></ul></div>
+    <div><h5>Resources</h5><ul><li><a href="https://github.com/kanav-rvce/SupportX-AI">GitHub</a></li></ul></div>
+  </div>
+  <div class="fb"><span>&copy; 2026 SupportX AI. All rights reserved.</span><span>Made by Kanav Bansal and Varad Bidada</span></div>
+</div></footer>
+
+<script>
+if('scrollRestoration' in history) history.scrollRestoration='manual';
+if(location.hash) history.replaceState(null,'',location.pathname);
+window.addEventListener('load',()=>window.scrollTo(0,0));
+function openChat(){document.getElementById('chatButton').click();}
+function slide(d){const s=document.getElementById('slider');s.scrollBy({left:d*340,behavior:'smooth'});}
+(function(){
+  const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target);}}),{threshold:.12});
+  document.querySelectorAll('.reveal').forEach(el=>io.observe(el));
+  const co=new IntersectionObserver(es=>es.forEach(e=>{if(!e.isIntersecting)return;const el=e.target,n=+el.dataset.n,s=el.dataset.s||'';let i=0;const t=setInterval(()=>{i++;el.textContent=Math.round(n*i/30)+s;if(i>=30)clearInterval(t);},30);co.unobserve(el);}),{threshold:.5});
+  document.querySelectorAll('[data-n]').forEach(el=>co.observe(el));
+  document.addEventListener('DOMContentLoaded',()=>{
+    const sp=document.getElementById('sxSpeak');if(sp)sp.onclick=()=>document.getElementById('chatVoiceBtn').click();
+    const box=document.getElementById('chatMessages');
+    new MutationObserver(()=>{if(box.querySelector('.user-message')){const hd=document.getElementById('sxHero');if(hd)hd.style.display='none';}}).observe(box,{childList:true,subtree:true});
+  });
+})();
+</script>
+
+    <!-- SupportX chat widget -->
+    <div class="chat-widget">
+      <div class="chat-button" id="chatButton">
+        <i class="fas fa-comments"></i>
+        <div class="chat-notification" id="chatNotification">1</div>
+      </div>
+
+      <div class="chat-panel" id="chatPanel">
+        <div class="chat-header">
+          <div class="chat-agent-info">
+            <div class="agent-details">
+              <h3>SupportX AI</h3>
+              <div class="agent-status-line"><span class="agent-role">AI Support Agent</span></div>
+            </div>
+          </div>
+          <div class="chat-controls">
+            <button class="chat-control-btn" id="chatTtsBtn" title="Toggle voice replies"><i class="fas fa-volume-up"></i></button>
+            <button class="chat-control-btn" id="chatMinimizeBtn" title="Minimize"><i class="fas fa-minus"></i></button>
+            <button class="chat-control-btn" id="chatCloseBtn" title="Close"><i class="fas fa-times"></i></button>
+          </div>
+        </div>
+
+        <div class="chat-messages" id="chatMessages">
+          <div class="sx-hero" id="sxHero">
+            <div class="sx-stage">
+              <div class="sx-avatar"><i class="fas fa-headset"></i><span class="sx-ring"></span></div>
+              <button type="button" class="sx-speak" id="sxSpeak"><i class="fas fa-microphone"></i> Speak now</button>
+            </div>
+          </div>
+          <div class="quick-actions" id="quickActions">
+            <button class="sx-connect quick-action-btn" data-message="I want to talk to a human agent">Connect with a support agent</button>
+            <div class="quick-actions-grid">
+              <button class="quick-action-btn" data-message="Track my order"><i class="fas fa-box"></i><span>Track an order</span></button>
+              <button class="quick-action-btn" data-message="I want to return an item"><i class="fas fa-rotate-left"></i><span>Returns &amp; refunds</span></button>
+              <button class="quick-action-btn" data-message="Explain how machine learning works in simple terms"><i class="fas fa-lightbulb"></i><span>Explain something</span></button>
+              <button class="quick-action-btn" data-message="Write a short professional email asking for a project deadline extension"><i class="fas fa-pen"></i><span>Write an email</span></button>
+              <button class="quick-action-btn" data-message="Write a Python function to check if a number is prime"><i class="fas fa-code"></i><span>Help me code</span></button>
+              <button class="quick-action-btn" data-message="What can you do?"><i class="fas fa-wand-magic-sparkles"></i><span>What can you do?</span></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="typing-indicator" id="typingIndicator" style="display: none">
+          <div class="typing-content"><div class="typing-bubble"><div class="typing-dots"><span></span><span></span><span></span></div></div></div>
+        </div>
+
+        <div class="chat-input-container">
+          <div class="chat-input-wrapper">
+            <textarea id="chatInput" placeholder="Ask SupportX anything" rows="1" maxlength="1000"></textarea>
+            <div class="chat-input-actions">
+              <button class="chat-action-btn voice-btn" id="chatVoiceBtn" title="Voice input"><i class="fas fa-microphone"></i></button>
+              <button class="chat-action-btn send-btn" id="chatSendBtn" title="Send" disabled><i class="fas fa-arrow-right"></i></button>
+            </div>
+          </div>
+          <p class="sx-disclaimer">SupportX AI is an AI and can make mistakes. By continuing, you agree that this conversation may be recorded.</p>
+          <div class="connection-status" id="connectionStatus" style="display:none"><span class="status-indicator"></span><span class="status-label">Connected</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TTS Status -->
+    <div class="tts-status" id="ttsStatus" style="display: none">
+      <div class="tts-content">
+        <i class="fas fa-volume-up"></i>
+        <span>Speaking...</span>
+      </div>
+    </div>
+
+    <script src="/static/vendor/socket.io.min.js"></script>
+    <script src="{{ url_for('static', filename='ecommerce_simple.js') }}"></script>
+</body></html>

@@ -288,7 +288,7 @@ class SystemTester:
             'services/local_sentiment.py': 'Sentiment analysis',
             'datasets/ai_customer_support_data.json': 'FAQ data',
             'datasets/customer_order_dataset.json': 'Customer orders',
-            'templates/ecommerce_simple.html': 'Main template',
+            'templates/landing.html': 'Main template',
         }
         
         all_files_exist = True

@@ -102,6 +102,22 @@ def detect_pressure(message: str, previous_user_messages: list, sentiment_data: 
     return False
 
 
+def asks_for_human(message: str) -> bool:
+    msg_lower = message.lower()
+    return any(kw.lower() in msg_lower for kw in get_escalation_config()['escalate_on_keywords'])
+
+
+HUMAN_REQUEST_REPLIES = [
+    "I'd be glad to help you right here. Could you tell me what's going on, such as an order ID or the issue you're facing? If I can't sort it out, I'll bring in a human agent.",
+    "Happy to help first. What's the issue? Share an order ID or a few details and I'll look into it right away.",
+    "I'm still here and want to get this resolved for you. Give me the details (order ID, what went wrong) and I'll do my best. If you still want a person after that, just say so once more and I'll connect you.",
+]
+
+
+def human_request_reply(pressure_count: int) -> str:
+    return HUMAN_REQUEST_REPLIES[min(max(pressure_count - 1, 0), len(HUMAN_REQUEST_REPLIES) - 1)]
+
+
 def should_escalate(session_id: str, message: str,
                     sentiment_data: Optional[Dict],
                     pressure_count: int) -> tuple[bool, str]:
@@ -116,10 +132,8 @@ def should_escalate(session_id: str, message: str,
     cfg = get_escalation_config()
     msg_lower = message.lower()
 
-    for kw in cfg['escalate_on_keywords']:
-        if kw.lower() in msg_lower:
-            return True, 'user_request'
-
+    # An explicit request for a human does not hand off immediately: the bot gets a few more
+    # turns to help first. It escalates once the request has been repeated up to the limit.
     if pressure_count >= cfg['failed_response_limit']:
         return True, 'persistent_pressure'
 

@@ -19,7 +19,7 @@ GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:ge
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 XAI_URL = "https://api.x.ai/v1/chat/completions"
 
-GENERAL_SYSTEM_PROMPT = """You are SupportX AI, a capable, friendly general-purpose assistant that lives in the RVCE Campus Store chat widget.
+GENERAL_SYSTEM_PROMPT = """You are SupportX AI, a capable, friendly general-purpose assistant that lives inside a customer-support chat for an online store.
 
 Answer the user's question directly and helpfully, the way ChatGPT or Gemini would: clear, accurate, and as detailed as the question deserves (a short answer for a simple question, a fuller explanation or steps for a complex one). Use short paragraphs or bullet points when it helps readability.
 
